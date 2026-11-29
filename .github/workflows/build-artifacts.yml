@@ -1,0 +1,81 @@
+# 本分叉自建的构建 workflow：手动触发，产出 Windows 便携版 exe 与 Android APK
+# 供下载。与上游已删除的 CI 无关（见仓库根 AGENTS.md「与上游的关系」——这是
+# 新写的最小构建管线，不移植、不恢复上游的 release/test/发布矩阵）。
+#
+# 背景：本机 Rust 工具链（gnu）的 raw-dylib 链接损坏，构建改走 CI。产物人工
+# 下载后：Windows exe 拷入 target/release/ 再跑 build-portable.ps1 组装便携版；
+# Android APK 用 debug 签名（keytool 现场生成，仅用于设备直装）。
+name: Build artifacts
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows x64 (portable exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build (no bundle)
+        run: pnpm --filter readest-local tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: readest-local-windows-exe
+          path: target/release/readest-local.exe
+          if-no-files-found: error
+
+  android:
+    name: Android aarch64 (signed APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Locate NDK
+        run: echo "NDK_HOME=$(ls -d $ANDROID_HOME/ndk/* | head -1)" >> $GITHUB_ENV
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Initialize Android project
+        run: pnpm --filter readest-local tauri android init
+      - name: Build APK (unsigned)
+        run: pnpm --filter readest-local tauri android build --target aarch64 --apk
+      - name: Sign APK (throwaway debug key)
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          APK=$(ls gen/android/app/build/outputs/apk/universal/*release*.apk | head -1)
+          keytool -genkeypair -v -keystore signing.keystore -alias readest-local \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass readest-local-key -keypass readest-local-key \
+            -dname "CN=Readest Local"
+          "$BT/zipalign" -p -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks signing.keystore \
+            --ks-pass pass:readest-local-key --key-pass pass:readest-local-key \
+            --out readest-local-android.apk aligned.apk
+          "$BT/apksigner" verify --print-certs readest-local-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: readest-local-android-apk
+          path: readest-local-android.apk
+          if-no-files-found: error
