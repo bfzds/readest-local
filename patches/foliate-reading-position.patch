@@ -1,0 +1,139 @@
+diff --git a/paginator.js b/paginator.js
+index 0eff3ce..65416c9 100644
+--- a/paginator.js
++++ b/paginator.js
+@@ -644,7 +644,8 @@ class View {
+     #contentPages = 0
+     #bgImageSize = null
+     fontReady = Promise.resolve()
+-    constructor({ container, onExpand }) {
++    constructor({ container, onExpand, beforeExpand }) {
++        this.beforeExpand = beforeExpand
+         this.container = container
+         this.onExpand = onExpand
+         this.#iframe.setAttribute('part', 'filter')
+@@ -1013,6 +1014,7 @@ class View {
+     }
+     expand() {
+         if (!this.document?.documentElement) return
++        this.beforeExpand()
+         const { documentElement } = this.document
+         if (this.#column) {
+             const side = this.#vertical ? 'height' : 'width'
+@@ -1271,7 +1273,8 @@ export class Paginator extends HTMLElement {
+     // would pin the target underneath it. 0 = no change to the offset.
+     #overlayTopInset = 0
+     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
+-    #justAnchored = false
++    #anchoredAt = null
++    #anchorOnFrameResize = null
+     #locked = false // while true, prevent any further navigation
+     #styles
+     #styleMap = new WeakMap()
+@@ -1464,13 +1467,18 @@ export class Paginator extends HTMLElement {
+         this.#footer = this.#root.getElementById('footer')
+ 
+         this.#observer.observe(this.#container)
++        const reportScroll = () => {
++            if (this.#stabilizing) return
++            const anchoredAt = this.#anchoredAt
++            this.#anchoredAt = null
++            if (anchoredAt != null && Math.abs(this.containerPosition - anchoredAt) < 1) return
++            this.#afterScroll('scroll')
++        }
++        let scrollBurstStart = null
+         const debouncedScroll = debounce(() => {
++            scrollBurstStart = null
+             if (this.scrolled && !this.#isAnimating) {
+-                // Skip entirely while stabilizing — preserve #justAnchored
+-                // so the first post-stabilization fire still sees it.
+-                if (this.#stabilizing) return
+-                if (this.#justAnchored) this.#justAnchored = false
+-                else this.#afterScroll('scroll')
++                reportScroll()
+                 // Backward preloading is handled eagerly in the (non-debounced)
+                 // scroll listener below, mirroring the forward buffer.
+             } else if (!this.scrolled) {
+@@ -1550,6 +1558,15 @@ export class Paginator extends HTMLElement {
+                     }
+                 }
+             }
++            // A continuous auto-scroll never lets the trailing debounce fire.
++            if (this.scrolled && !this.#isAnimating && !this.#touchScrolled) {
++                const now = performance.now()
++                if (scrollBurstStart == null) scrollBurstStart = now
++                else if (now - scrollBurstStart >= 1000) {
++                    scrollBurstStart = now
++                    reportScroll()
++                }
++            }
+             debouncedScroll()
+         })
+ 
+@@ -1717,9 +1734,29 @@ export class Paginator extends HTMLElement {
+             this.#container.removeChild(existing.element)
+             this.#views.delete(index)
+         }
++        let offsetBeforeExpand = null
++        let sizeBeforeExpand = null
+         const view = new View({
+             container: this,
++            beforeExpand: () => {
++                const fold = this.scrolled && index < this.#primaryIndex && !this.#filling
++                    && !this.#stabilizing && (this.#vertical
++                        || getComputedStyle(this.#container).overflowAnchor !== 'auto')
++                offsetBeforeExpand = fold ? this.containerPosition : null
++                sizeBeforeExpand = fold ? view.element.getBoundingClientRect()[this.sideProp] : null
++            },
+             onExpand: () => {
++                if (sizeBeforeExpand != null) {
++                    const delta = view.element.getBoundingClientRect()[this.sideProp] - sizeBeforeExpand
++                    if (Math.abs(delta) > 0.5)
++                        this.containerPosition = offsetBeforeExpand + (this.#vertical ? -1 : 1) * delta
++                }
++                const kept = this.#anchorOnFrameResize
++                if (kept?.view === view && !this.#frameWidthStale(view)) {
++                    this.#anchorOnFrameResize = null
++                    if (this.#primaryIndex === index && this.#anchor === kept.anchor)
++                        this.#scrollToAnchor(kept.anchor)
++                }
+                 // Only the primary view's resize should adjust scroll;
+                 // non-primary views (preloaded/adjacent) must not scroll
+                 if (this.#filling || this.#stabilizing || this.scrolled) return
+@@ -2039,9 +2076,27 @@ export class Paginator extends HTMLElement {
+         // RAF deferral is only needed for initial display and mode switches
+         // (handled by #display), not for resize re-renders.
+         this.#scrollToAnchor(this.#anchor)
++        const frame = primaryView.document?.defaultView
++        const kept = this.scrolled && !this.#vertical && this.#frameWidthStale(primaryView)
++            ? { view: primaryView, anchor: this.#anchor } : null
++        this.#anchorOnFrameResize = kept
++        const forgetOnWidth = () => {
++            if (this.#anchorOnFrameResize !== kept) return
++            if (this.#frameWidthStale(primaryView))
++                return frame.addEventListener('resize', forgetOnWidth, { once: true })
++            requestAnimationFrame(() => requestAnimationFrame(() => {
++                if (this.#anchorOnFrameResize === kept) this.#anchorOnFrameResize = null
++            }))
++        }
++        if (kept) frame.addEventListener('resize', forgetOnWidth, { once: true })
+         this.#stabilizing = false
+         this.dispatchEvent(new Event('stabilized'))
+     }
++    #frameWidthStale(view) {
++        const frame = view.document?.defaultView
++        return !!frame?.frameElement
++            && Math.abs(frame.frameElement.getBoundingClientRect().width - frame.innerWidth) > 1
++    }
+     get scrolled() {
+         return this.getAttribute('flow') === 'scrolled'
+     }
+@@ -3334,7 +3389,7 @@ export class Paginator extends HTMLElement {
+         // don't set new anchor if relocation was to scroll to anchor
+         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
+             this.#anchor = range
+-        else this.#justAnchored = true
++        else this.#anchoredAt = this.containerPosition
+ 
+         const index = visibleIndex ?? this.#primaryIndex
+         const primaryView = this.#primaryView

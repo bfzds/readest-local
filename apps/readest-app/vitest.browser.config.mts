@@ -15,6 +15,7 @@ export default defineConfig({
     'process.env': JSON.stringify(env),
   },
   resolve: {
+    alias: { '@pdfjs': resolve(__dirname, 'public/vendor/pdfjs') },
     conditions: ['development'],
   },
   optimizeDeps: {
