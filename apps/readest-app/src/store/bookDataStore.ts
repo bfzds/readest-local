@@ -3,6 +3,7 @@ import { SystemSettings } from '@/types/settings';
 import { Book, BookConfig, BookNote } from '@/types/book';
 import { EnvConfigType } from '@/services/environment';
 import { BookDoc } from '@/libs/document';
+import { withBookProgressLock } from '@/services/bookProgressLock';
 import { useLibraryStore } from './libraryStore';
 
 // Throttle library.json writes triggered by per-book saveConfig.
@@ -146,39 +147,41 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
     settings: SystemSettings,
   ) => {
     const appService = await envConfig.getAppService();
-    const { library, hashIndex, setLibrary } = useLibraryStore.getState();
     const hash = bookKey.split('-')[0]!;
-    const idx = hashIndex.get(hash);
-    if (idx === undefined) return;
+    await withBookProgressLock(hash, async () => {
+      const { library, hashIndex, setLibrary } = useLibraryStore.getState();
+      const idx = hashIndex.get(hash);
+      if (idx === undefined) return;
 
-    // Immutably move the book to the front of the library with updated
-    // progress and timestamps. We do NOT mutate the existing book object or
-    // the existing library array — Zustand subscribers see fresh references
-    // and the visibleLibrary cache stays in sync via setLibrary's full update.
-    const now = Date.now();
-    const original = library[idx]!;
-    const updatedBook: Book = {
-      ...original,
-      progress: config.progress,
-      updatedAt: now,
-      downloadedAt: original.downloadedAt || now,
-    };
-    const newLibrary = [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
-    setLibrary(newLibrary);
+      // Immutably move the book to the front of the library with updated
+      // progress and timestamps. We do NOT mutate the existing book object or
+      // the existing library array — Zustand subscribers see fresh references
+      // and the visibleLibrary cache stays in sync via setLibrary's full update.
+      const now = Date.now();
+      const original = library[idx]!;
+      const updatedBook: Book = {
+        ...original,
+        progress: config.progress,
+        updatedAt: now,
+        downloadedAt: original.downloadedAt || now,
+      };
+      const newLibrary = [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
+      setLibrary(newLibrary);
 
-    // Refresh updatedAt immutably via the store rather than mutating the
-    // caller-provided object. This notifies Zustand subscribers and works
-    // regardless of whether the caller passed the shared store config.
-    get().setConfig(bookKey, { updatedAt: now });
-    const configToSave = { ...config, updatedAt: now };
-    // Per-book config: still write eagerly — it's small (one book's
-    // settings + booknotes) and is the source of truth used by sync to
-    // reconstruct the shelf if library.json is missing or stale.
-    await appService.saveBookConfig(updatedBook, configToSave, settings);
-    // Library JSON write: throttled (see scheduleLibrarySave docs) so a
-    // burst of saveConfig calls during reading doesn't fire IPC on every
-    // page turn.
-    scheduleLibrarySave(appService);
+      // Refresh updatedAt immutably via the store rather than mutating the
+      // caller-provided object. This notifies Zustand subscribers and works
+      // regardless of whether the caller passed the shared store config.
+      get().setConfig(bookKey, { updatedAt: now });
+      const configToSave = { ...config, updatedAt: now };
+      // Per-book config: still write eagerly — it's small (one book's
+      // settings + booknotes) and is the source of truth used by sync to
+      // reconstruct the shelf if library.json is missing or stale.
+      await appService.saveBookConfig(updatedBook, configToSave, settings);
+      // Library JSON write: throttled (see scheduleLibrarySave docs) so a
+      // burst of saveConfig calls during reading doesn't fire IPC on every
+      // page turn.
+      scheduleLibrarySave(appService);
+    });
   },
   updateBooknotes: (key: string, booknotes: BookNote[]) => {
     let updatedConfig: BookConfig | undefined;

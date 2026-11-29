@@ -257,8 +257,7 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
   // the caller-persisted last choice. An explicit click overrides both —
   // unchecking a registered folder makes OK report `readInPlace: false`,
   // which the caller turns into an unregistration (#5680). Picking a
-  // different folder resets the override so the box snaps back to that
-  // folder's actual state.
+  // different folder keeps the explicit choice unless it would unregister that folder.
   const [readInPlaceChoice, setReadInPlaceChoice] = useState<boolean | null>(null);
   // "Auto-import new books from this folder" — its own standing arrangement,
   // independent of "Read in place": watching without reading in place copies
@@ -339,10 +338,9 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
       if (picked) {
         setDirectory(picked);
         seedFromFolder(picked);
-        // A different folder is a different context: drop any explicit
-        // read-in-place override so the box shows the picked folder's
-        // actual state (ON when registered, last choice otherwise).
-        setReadInPlaceChoice(null);
+        if (picked !== directory && isRegisteredExternalRoot?.(picked)) {
+          setReadInPlaceChoice((choice) => (choice === false ? null : choice));
+        }
       }
     } finally {
       setPicking(false);

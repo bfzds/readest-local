@@ -97,4 +97,19 @@ describe('Import-from-Folder dialog: read-in-place toggle (#5680)', () => {
     expect(checkbox.checked).toBe(false);
     expect(checkbox.disabled).toBe(false);
   });
+
+  it('keeps an explicit read-in-place choice made before picking a folder', async () => {
+    const { props } = setup({
+      initialDirectory: '',
+      initialReadInPlace: false,
+      onPickDirectory: vi.fn().mockResolvedValue('/sample'),
+    });
+    fireEvent.click(getReadInPlaceCheckbox());
+    fireEvent.click(screen.getByLabelText('Choose a folder'));
+    await screen.findByText('/sample');
+    fireEvent.click(screen.getByText('OK'));
+    expect(props.onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ directory: '/sample', readInPlace: true }),
+    );
+  });
 });

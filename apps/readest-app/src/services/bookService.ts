@@ -847,7 +847,14 @@ export async function importBook(
       !transient &&
       !inPlace &&
       (typeof file === 'string' || !!fileobj) &&
-      (!(await fs.exists(bookFilename, 'Books')) || overwrite);
+      (!(await fs.exists(bookFilename, 'Books')) ||
+        (overwrite &&
+          (typeof file !== 'string' ||
+            normalizeFilePathForIndex(file, osPlatform) !==
+              normalizeFilePathForIndex(
+                `${await fs.getPrefix('Books')}/${bookFilename}`,
+                osPlatform,
+              ))));
     if (willWriteBookFile && (typeof file === 'string' || fileobj)) {
       if (/\.txt$/i.test(filename)) {
         // TXT always goes through the JS converter, so fileobj is present.
