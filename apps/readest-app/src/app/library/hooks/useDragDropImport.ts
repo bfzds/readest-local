@@ -62,9 +62,15 @@ export const useDragDropImport = () => {
     }
 
     if (fileSelections.length > 0) {
+      const skipped = fileItems
+        .map((item) =>
+          typeof item === 'string' ? item.replace(/\\/g, '/').split('/').pop()! : item.name,
+        )
+        .filter((name) => !hasSupportedBookExt(name));
       eventDispatcher.dispatch('import-book-files', {
         files: fileSelections,
         groupId: group,
+        skipped,
       });
     }
     for (const dir of directoryPaths) {
@@ -74,7 +80,7 @@ export const useDragDropImport = () => {
     // Mixed drops: with at least one usable item, unsupported files used to be
     // dropped silently — tell the user what didn't make it into the library.
     const skippedCount = fileItems.length - fileSelections.length;
-    if (skippedCount > 0) {
+    if (skippedCount > 0 && fileSelections.length === 0) {
       eventDispatcher.dispatch('toast', {
         message: _('Skipped {{count}} unsupported file(s). Supported formats: {{formats}}', {
           count: skippedCount,

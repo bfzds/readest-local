@@ -53,7 +53,12 @@ import {
   settleVersionConflicts,
 } from '@/services/versionConflictQueue';
 import { eventDispatcher } from '@/utils/event';
-import { getFilename, getFolderImportGroupName, joinScannedPath } from '@/utils/path';
+import {
+  getFilename,
+  getFolderImportGroupName,
+  isInHiddenDir,
+  joinScannedPath,
+} from '@/utils/path';
 import {
   DEFAULT_WATCHED_FOLDER_MIN_SIZE_KB,
   findStoredWatchedFolderRule,
@@ -103,6 +108,9 @@ import { KeyboardShortcutsHelp } from '@/components/KeyboardShortcutsHelp';
 import { BookDetailModal } from '@/components/metadata';
 import { MigrateDataWindow } from './components/MigrateDataWindow';
 import { BackupWindow } from './components/BackupWindow';
+import LanLibrary from './components/LanLibrary';
+import { devices, subscribe, usesHostLibrary } from '@/services/lan/session';
+import { LAN_BOOK_ACCEPT_FORMATS, UPLOAD_TOO_LARGE, uploadSelection } from '@/services/lan/library';
 import { CacheManagerWindow } from './components/CacheManagerWindow';
 import { useDragDropImport } from './hooks/useDragDropImport';
 import { useAppRouter } from '@/hooks/useAppRouter';
@@ -370,6 +378,27 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const librarySearchConfigRef = useRef(librarySearchConfig);
   const [showDetailsBook, setShowDetailsBook] = useState<Book | null>(null);
   const [failedImportsModal, setFailedImportsModal] = useState<FailedImport[] | null>(null);
+  const [lanOpen, setLanOpen] = useState(false);
+  const [lanGuest, setLanGuest] = useState(false);
+  const [lanNotice, setLanNotice] = useState('');
+  const lanPickerRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const open = () => setLanOpen(true);
+    const refreshRole = () => {
+      const guest = usesHostLibrary();
+      setLanGuest(guest);
+      if (guest) open();
+    };
+    refreshRole();
+    const unsubscribe = subscribe(refreshRole);
+    window.addEventListener('open-lan-library', open);
+    window.addEventListener('storage', refreshRole);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('open-lan-library', open);
+      window.removeEventListener('storage', refreshRole);
+    };
+  }, []);
   // 导入被自动归组后"前往查看"时短暂高亮的目标书（几秒后自动清除）；
   // 进入文件夹分组时持久高亮该组的新书（离开分组/切换分组即重算或清除）。
   const [highlightedBookHashes, setHighlightedBookHashes] = useState<Set<string>>(new Set());
@@ -521,7 +550,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     const tryDrain = () => {
       if (document.visibilityState === 'hidden') return;
       if (navigatingAwayRef.current) return;
-      if (awaitingInitNavigation || !libraryLoaded) return;
+      if (awaitingInitNavigation || !libraryLoaded || usesHostLibrary()) return;
       if (failedImportsModal || guideItem || importFromFolderState) return;
       drainVersionConflicts();
     };
@@ -977,7 +1006,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // 里"明确放根目录"，会把这些逻辑全部短路。
     const groupId: string | undefined = event.detail.groupId || undefined;
     if (selectedFiles.length === 0) return;
-    await importBooks(selectedFiles, groupId);
+    await importBooks(selectedFiles, groupId, { skipped: event.detail.skipped });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1006,6 +1035,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
   const processOpenWithFiles = useCallback(
     async (appService: AppService, openWithFiles: string[], libraryBooks: Book[]) => {
+      if (usesHostLibrary() && openWithFiles.length) {
+        await importToHost(
+          appService,
+          openWithFiles.map((path) => ({ path })),
+        );
+        return false;
+      }
       const gen = libraryInitGeneration.current;
       const settings = await appService.loadSettings();
       if (gen !== libraryInitGeneration.current) return false;
@@ -1218,7 +1254,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         }
       }
       setCheckOpenWithBooks(opened);
-      if (!opened && checkLastOpenBooks && settings.openLastBooks) {
+      if (!opened && checkLastOpenBooks && settings.openLastBooks && !usesHostLibrary()) {
         opened = await handleOpenLastBooks(appService, settings.lastOpenBooks, library);
         if (stale()) {
           bail();
@@ -1359,6 +1395,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
    * 停在自动分配分组里的书——用户若已手动重新归组，就不动它。
    */
   const undoAuthorGrouping = async (entries: AuthorGroupedImport[]) => {
+    if (usesHostLibrary()) return;
     const { library } = useLibraryStore.getState();
     const now = Date.now();
     const reverted: Book[] = [];
@@ -1379,15 +1416,73 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     }
   };
 
+  const importToHost = async (
+    service: AppService,
+    files: SelectedFile[],
+    skipped: string[] = [],
+  ) => {
+    const guests = devices().filter((peer) => peer.role === 'guest' && peer.state === 'connected');
+    const link = guests.length === 1 ? guests[0]?.link : undefined;
+    const failedPaths = (from: SelectedFile[]) =>
+      from.flatMap((file) => (file.path ? [file.path] : []));
+    if (!link || importingRef.current) {
+      setLanNotice(
+        importingRef.current
+          ? _('An import is already running')
+          : guests.length > 1
+            ? _('Choose a host library before importing')
+            : _('Connect to the host before importing'),
+      );
+      setLanOpen(true);
+      return { ...emptyImportBooksResult(), failedPaths: failedPaths(files) };
+    }
+    importingRef.current = true;
+    const failures = [...skipped];
+    const rejected: SelectedFile[] = [];
+    setLoading(true);
+    try {
+      for (const [index, selected] of files.entries()) {
+        setImportProgress({ done: index, total: files.length });
+        try {
+          await uploadSelection(link, service, selected);
+        } catch (err) {
+          rejected.push(selected);
+          const name = selected.name || selected.file?.name || getFilename(selected.path || '');
+          failures.push(
+            err instanceof Error && err.message === UPLOAD_TOO_LARGE
+              ? `${name} (${_('Each book can be up to 128 MiB')})`
+              : name,
+          );
+        }
+      }
+    } finally {
+      importingRef.current = false;
+      setLoading(false);
+      setImportProgress(null);
+    }
+    setLanNotice(
+      failures.length
+        ? `${_('Some files could not be sent to the host. Select them again from the LAN library.')}\n${failures.join('\n')}`
+        : _('Books imported to the host'),
+    );
+    setLanOpen(true);
+    return { ...emptyImportBooksResult(), failedPaths: failedPaths(rejected) };
+  };
+
   const importBooks = async (
     files: SelectedFile[],
     groupId?: string,
     options: {
+      skipped?: string[];
       silent?: boolean;
       rememberSourcePath?: boolean;
       folderRule?: WatchedFolderRule;
     } = {},
   ): Promise<ImportBooksResult> => {
+    if (usesHostLibrary()) {
+      if (options.silent) return emptyImportBooksResult();
+      return importToHost(await envConfig.getAppService(), files, options.skipped);
+    }
     // Reject concurrent imports: two interleaved batch runs would overwrite
     // each other's progress and interleave store writes. The auto-import path
     // already had this guard; the manual paths get it here. `importingRef`
@@ -1411,6 +1506,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     files: SelectedFile[],
     groupId?: string,
     options: {
+      skipped?: string[];
       silent?: boolean;
       rememberSourcePath?: boolean;
       folderRule?: WatchedFolderRule;
@@ -1442,7 +1538,10 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // casing must hash to the same key, so the in-place fast path in
     // importBook can recognize a re-import of the same file.
     const lookupIndex = buildBookLookupIndex(library, appService?.osPlatform);
-    const failedImports: Array<{ filename: string; errorMessage: string }> = [];
+    const failedImports: FailedImport[] = (options.skipped ?? []).map((filename) => ({
+      filename,
+      errorMessage: _(getImportErrorMessage('Unsupported format')),
+    }));
     const failedPaths: string[] = [];
     const successfulImports: string[] = [];
     const existingImports: string[] = [];
@@ -1896,6 +1995,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     conflicts: BookVersionConflictInfo[],
     choices: BookVersionConflictChoice[],
   ) => {
+    if (usesHostLibrary()) return;
     // Two conflicts can point at the same old record (one batch holding two
     // releases of a book the library already has). An old record can only be
     // folded once; the rest stay as separate books, and saying so beats the
@@ -2020,7 +2120,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     folders: string[],
     opts: { manual?: boolean } = {},
   ): Promise<WatchedFolderScanOutcome[] | null> => {
-    if (!appService || folders.length === 0) return null;
+    if (!appService || folders.length === 0 || usesHostLibrary()) return null;
     // A batch already in flight owns the import path (and the full-screen
     // loading overlay). Report "busy" instead of silently importing nothing —
     // a manual refresh that claimed "nothing new" would be a lie. Checked with
@@ -2061,10 +2161,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         }
         const rule = resolveWatchedFolderRule(folder, liveSettings);
         const items = await appService.readDirectory(folder, 'None', rule.extensions);
-        const entries = items.map((item) => ({
-          fullPath: joinScannedPath(folder, item.path),
-          size: item.size,
-        }));
+        const entries = items
+          .filter((item) => !isInHiddenDir(item.path))
+          .map((item) => ({
+            fullPath: joinScannedPath(folder, item.path),
+            size: item.size,
+          }));
         const fresh = selectNewImportableFiles(entries, {
           extensions: rule.extensions,
           minSizeBytes: Math.max(0, Math.floor(rule.minSizeKB)) * 1024,
@@ -2210,6 +2312,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
   const handleBookDelete = (deleteAction: DeleteAction) => {
     return async (book: Book) => {
+      if (usesHostLibrary()) return false;
       const deletionMessages: Partial<Record<DeleteAction, string>> = {
         both: _('Book deleted: {{title}}', { title: book.title }),
         local: _('Deleted local copy of the book: {{title}}', { title: book.title }),
@@ -2256,6 +2359,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleUpdateMetadata = async (book: Book, metadata: BookMetadata, tags: string[]) => {
+    if (usesHostLibrary()) return;
     // Build a NEW book object instead of mutating `book` in place. <BookCover>
     // is memoized and compares fields off the book, so mutating the existing
     // object (which React holds as the previous snapshot) makes the comparator
@@ -2306,6 +2410,21 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleImportBooksFromFiles = async () => {
+    if (usesHostLibrary()) {
+      const guests = devices().filter(
+        (peer) => peer.role === 'guest' && peer.state === 'connected',
+      );
+      if (guests.length === 1) lanPickerRef.current?.click();
+      else {
+        setLanNotice(
+          guests.length > 1
+            ? _('Choose a host library before importing')
+            : _('Connect to the host before importing'),
+        );
+        setLanOpen(true);
+      }
+      return;
+    }
     setIsSelectMode(false);
     selectFiles({ type: 'books', multiple: true }).then((result) => {
       if (result.error) {
@@ -2323,6 +2442,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleImportBooksFromDirectory = async (dirPath?: string) => {
+    if (usesHostLibrary()) {
+      setLanNotice(_('Folder import is available in the local library'));
+      setLanOpen(true);
+      return;
+    }
     if (!appService || !isTauriAppPlatform()) return;
 
     setIsSelectMode(false);
@@ -2708,6 +2832,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   ) => {
     const manageWatching = options.manageWatching !== false;
     if (!appService || !result.directory) return;
+    if (usesHostLibrary()) {
+      setLanNotice(_('Folder import is available in the local library'));
+      setLanOpen(true);
+      return;
+    }
     // Last-chance sanity check. The dialog's own pickImportDirectory
     // already validates fresh picks, but `result.directory` can also
     // come from the persisted "last import folder" in localStorage —
@@ -2817,6 +2946,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // Re-filter by extension because the JS fallback of readDirectory ignores
     // the extensions argument (only the native Rust walk filters in-scan).
     const filtered = files.filter((file) => {
+      if (isInHiddenDir(file.path)) return false;
       const ext = file.path.split('.').pop()?.toLowerCase() || '';
       if (!exts.includes(ext)) return false;
       if (minSizeBytes > 0 && file.size < minSizeBytes) return false;
@@ -2971,18 +3101,18 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // 白屏占位只在「open-with/open-last 导航确实在途」时出现；一旦 pending
   // 被消费（导航发生或失败），占位立即退出，避免误置标记把整页卡成空白。
   // （awaitingInitNavigation 本身在状态声明处算好，见上面的注释。）
-  if (!appService || !insets || awaitingInitNavigation) {
+  if (!appService || !insets || (!lanGuest && awaitingInitNavigation)) {
     return <div className='full-height bg-base-200' />;
   }
 
   const showBookshelf = libraryLoaded || libraryBooks.length > 0;
 
-  return (
+  const localLibrary = lanGuest ? null : (
     <div
       ref={pageRef}
       aria-label={_('Your Library')}
       className={clsx(
-        'library-page text-base-content full-height flex select-none flex-col overflow-hidden',
+        'text-base-content full-height flex select-none flex-col overflow-hidden',
         viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
         appService?.hasRoundedWindow && isRoundedWindow && 'window-border rounded-window',
       )}
@@ -3321,7 +3451,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             const current = guideItem;
             setGuideItem(null);
             void (async () => {
-              if (!current) return;
+              if (!current || usesHostLibrary()) return;
               const toastMsg = (message: string, type: 'success' | 'error' = 'success') =>
                 eventDispatcher.dispatch('toast', {
                   message,
@@ -3330,6 +3460,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
                 });
               try {
                 const app = await envConfig.getAppService();
+                if (usesHostLibrary()) return;
                 const settings = useSettingsStore.getState().settings;
                 const result = await ingestFile(
                   {
@@ -3370,6 +3501,32 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
                 setGuideItem(txtGuideQueueRef.current.shift()!);
               }
             })();
+          }}
+        />
+      )}
+    </div>
+  );
+  return (
+    <div className='library-page contents'>
+      {localLibrary}
+      <input
+        type='file'
+        hidden
+        multiple
+        accept={LAN_BOOK_ACCEPT_FORMATS}
+        ref={lanPickerRef}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? [], (file) => ({ file }));
+          event.target.value = '';
+          if (usesHostLibrary() && files.length) void importToHost(appService, files);
+        }}
+      />
+      {(lanOpen || lanGuest) && (
+        <LanLibrary
+          notice={lanNotice}
+          close={() => {
+            setLanNotice('');
+            setLanOpen(false);
           }}
         />
       )}

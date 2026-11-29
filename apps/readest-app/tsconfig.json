@@ -2,7 +2,7 @@
   "extends": "@sindresorhus/tsconfig",
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["dom", "dom.iterable", "webworker", "esnext"],
+    "lib": ["dom", "dom.iterable", "dom.asynciterable", "webworker", "esnext"],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,

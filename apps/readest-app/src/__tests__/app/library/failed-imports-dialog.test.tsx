@@ -33,7 +33,24 @@ afterEach(() => {
   cleanup();
 });
 
+const clipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock('@/utils/clipboard', () => ({ writeTextToClipboard: clipboard }));
+
 describe('FailedImportsDialog', () => {
+  it('copies every failed filename in the same natural order as the list', () => {
+    render(
+      <FailedImportsDialog
+        failedImports={['vol10.pdf', 'vol2.pdf'].map((filename) => ({
+          filename,
+          errorMessage: 'Unreadable',
+        }))}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole('listitem')[0]?.textContent).toContain('vol2.pdf');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(clipboard).toHaveBeenCalledWith('vol2.pdf\nvol10.pdf');
+  });
   it('renders the count in the title and each failed filename', () => {
     render(
       <FailedImportsDialog

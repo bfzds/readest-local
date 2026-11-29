@@ -10,6 +10,7 @@ import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useFileSelector } from '@/hooks/useFileSelector';
 import { restoreFromBackupZip, saveBackupFile } from '@/services/backupService';
+import { usesHostLibrary } from '@/services/lan/session';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import Dialog from '@/components/Dialog';
@@ -116,7 +117,7 @@ export const BackupWindow: React.FC<BackupWindowProps> = ({ onPullLibrary }) => 
   };
 
   const handleRestore = async () => {
-    if (!appService) return;
+    if (!appService || usesHostLibrary()) return;
 
     try {
       const result = await selectFiles({
@@ -125,7 +126,7 @@ export const BackupWindow: React.FC<BackupWindowProps> = ({ onPullLibrary }) => 
         extensions: ['zip'],
         dialogTitle: _('Select Backup'),
       });
-      if (!result.files.length) return;
+      if (!result.files.length || usesHostLibrary()) return;
 
       setStatus('restoring');
       setErrorMessage('');
@@ -134,6 +135,7 @@ export const BackupWindow: React.FC<BackupWindowProps> = ({ onPullLibrary }) => 
       const zipFile = result.files[0]?.file
         ? result.files[0].file
         : await appService.openFile(result.files[0]!.path!, 'None');
+      if (usesHostLibrary()) return;
 
       const { booksAdded, booksUpdated, settingsRestored } = await restoreFromBackupZip(
         appService,

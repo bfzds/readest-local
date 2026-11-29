@@ -195,6 +195,15 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
         onClick={cycleThemeMode}
       />
       <MenuItem label={_('Settings')} Icon={PiGear} onClick={openSettingsDialog} />
+      {isTauriAppPlatform() && (
+        <MenuItem
+          label={_('LAN Library')}
+          onClick={() => {
+            setIsDropdownOpen?.(false);
+            window.dispatchEvent(new Event('open-lan-library'));
+          }}
+        />
+      )}
       <hr aria-hidden='true' className='border-base-200 my-1' />
       <MenuItem label={_('Advanced Settings')}>
         <ul className='ms-0 flex flex-col ps-0 before:hidden'>

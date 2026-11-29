@@ -1,16 +1,17 @@
 import { join } from '@tauri-apps/api/path';
 import type { WatchedFolderRule } from '@/types/settings';
-import { isContentURI, isFileURI, isValidURL } from './misc';
 
 export const getFilename = (fileOrUri: string) => {
-  if (isValidURL(fileOrUri) || isContentURI(fileOrUri) || isFileURI(fileOrUri)) {
-    fileOrUri = decodeURI(fileOrUri);
-  }
-  const normalizedPath = fileOrUri.replace(/\\/g, '/');
-  const parts = normalizedPath.split('/');
-  const lastPart = parts.pop()!;
-  return lastPart.split('?')[0]!;
+  const isUri = /^(?:https?|content|file):\/\//i.test(fileOrUri);
+  const path = isUri ? decodeURI(fileOrUri.split('?', 1)[0]!) : fileOrUri;
+  return path.replace(/\\/g, '/').split('/').pop()!;
 };
+
+export const isInHiddenDir = (relativePath: string) =>
+  relativePath
+    .split(/[\\/]/)
+    .slice(0, -1)
+    .some((dir) => dir.startsWith('.') && dir !== '.');
 
 export const getBaseFilename = (filename: string) => {
   const normalizedPath = filename.replace(/\\/g, '/');
