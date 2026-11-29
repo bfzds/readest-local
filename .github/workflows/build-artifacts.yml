@@ -26,6 +26,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Set up vendors (pdfjs/simplecc/jieba)
+        run: pnpm --filter readest-local setup-vendors
       - name: Build (no bundle)
         run: pnpm --filter readest-local tauri build --no-bundle
       - uses: actions/upload-artifact@v4
@@ -53,12 +55,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - name: Locate NDK
-        run: echo "NDK_HOME=$(ls -d $ANDROID_HOME/ndk/* | head -1)" >> $GITHUB_ENV
+      - name: Set NDK_HOME (matches local setup)
+        run: echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+      - name: Install NDK (matches local setup)
+        run: sdkmanager "ndk;28.2.13676358" > /dev/null
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Set up vendors (pdfjs/simplecc/jieba)
+        run: pnpm --filter readest-local setup-vendors
       - name: Initialize Android project
         run: pnpm --filter readest-local tauri android init
+      - name: Generate icons
+        run: pnpm --filter readest-local tauri icon ../../data/icons/readest-book.png
       - name: Build APK (unsigned)
         run: pnpm --filter readest-local tauri android build --target aarch64 --apk
       - name: Sign APK (throwaway debug key)
