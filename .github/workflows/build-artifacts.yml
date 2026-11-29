@@ -76,6 +76,22 @@ jobs:
         run: pnpm --filter readest-local tauri android init
       - name: Generate icons
         run: pnpm --filter readest-local tauri icon ../../data/icons/readest-book.png
+      - name: Patch store flavor strategy
+        # tauri-plugin-native-bridge 定义了 store 维度（foss/googleplay），app 的
+        # defaultConfig 需指明缺省取值，否则 gradle 变体匹配歧义直接失败。本机
+        # gen/android 里手工打过同一补丁；CI 上 init 生成的是未打补丁的模板。
+        run: |
+          node -e "
+            const f = 'apps/readest-app/src-tauri/gen/android/app/build.gradle.kts';
+            const fs = require('fs');
+            let s = fs.readFileSync(f, 'utf8');
+            if (!s.includes('missingDimensionStrategy')) {
+              const anchor = 'versionName = tauriProperties.getProperty(\"tauri.android.versionName\", \"1.0\")';
+              const patch = anchor + '\n        missingDimensionStrategy(\"store\", \"foss\")';
+              if (!s.includes(anchor)) throw new Error('anchor not found');
+              fs.writeFileSync(f, s.replace(anchor, patch));
+            }
+          "
       - name: Build APK (unsigned)
         run: pnpm --filter readest-local tauri android build --target aarch64 --apk
       - name: Sign APK (throwaway debug key)
