@@ -101,7 +101,13 @@ jobs:
       - name: Sign APK (throwaway debug key)
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-          APK=$(ls apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/universal/*release*.apk | head -1)
+          APK=$(find apps/readest-app/src-tauri/gen/android/app/build/outputs -name '*release*.apk' | head -1)
+          if [ -z "$APK" ]; then
+            echo 'No APK found; outputs tree:'
+            find apps/readest-app/src-tauri/gen/android/app/build/outputs -type f | head -20
+            exit 1
+          fi
+          echo "APK: $APK"
           keytool -genkeypair -v -keystore signing.keystore -alias readest-local \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass readest-local-key -keypass readest-local-key \
