@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useMediaQuery } from 'react-responsive';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -10,6 +11,7 @@ import { useEinkMode } from '@/hooks/useEinkMode';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 import { getStyles } from '@/utils/style';
 import { getMaxInlineSize } from '@/utils/config';
+import { isAndroidTablet } from '@/utils/tablet';
 import { saveSysSettings, saveViewSettings } from '@/helpers/settings';
 import { PageTurnStyle } from '@/types/book';
 import { SettingsPanelPanelProp } from './SettingsDialog';
@@ -31,6 +33,7 @@ import { canShareText } from '@/utils/share';
 
 const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }) => {
   const _ = useTranslation();
+  const hasMousePointer = useMediaQuery({ query: '(any-pointer: fine)' });
   const { envConfig, appService } = useEnv();
   const { getView, getViews, getViewSettings } = useReaderStore();
   const { getBookData } = useBookDataStore();
@@ -618,7 +621,7 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
             data-setting-id='settings.control.colorEinkMode'
           />
         )}
-        {appService?.hasScreenBrightness && (
+        {appService?.hasScreenBrightness && !isAndroidTablet() && (
           <SettingsSwitchRow
             label={_('Swipe for Brightness')}
             description={_('Slide along the left edge')}
@@ -634,13 +637,15 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
           onChange={() => setScreenWakeLock(!screenWakeLock)}
           data-setting-id='settings.control.screenWakeLock'
         />
-        <SettingsSwitchRow
-          label={_('Auto-hide Cursor')}
-          description={_('After a moment of inactivity')}
-          checked={autohideCursor}
-          onChange={() => setAutohideCursor(!autohideCursor)}
-          data-setting-id='settings.control.autohideCursor'
-        />
+        {(!isAndroidTablet() || hasMousePointer) && (
+          <SettingsSwitchRow
+            label={_('Auto-hide Cursor')}
+            description={_('After a moment of inactivity')}
+            checked={autohideCursor}
+            onChange={() => setAutohideCursor(!autohideCursor)}
+            data-setting-id='settings.control.autohideCursor'
+          />
+        )}
       </BoxedList>
     </div>
   );

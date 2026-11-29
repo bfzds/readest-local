@@ -205,6 +205,24 @@ describe('ProgressBar scrub gesture', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('leaves the tablet footer read-only during a system-edge drag', () => {
+    vi.stubGlobal('screen', { width: 1219, height: 813 });
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android');
+    try {
+      viewState.view = { goToFraction };
+      const strip = renderStrip();
+      expect(screen.queryByTestId('progress-track')).toBeNull();
+      expect(screen.getByTestId('progress-section-label')).toBeTruthy();
+      fire(strip, pointerEvent('pointerdown', 100));
+      fire(window, pointerEvent('pointermove', 800));
+      fire(window, pointerEvent('pointerup', 800));
+      expect(goToFraction).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      ua.mockRestore();
+    }
+  });
+
   it('cancels back to the original position on Escape mid-drag', () => {
     viewState.view = { goToFraction };
     const strip = renderStrip();

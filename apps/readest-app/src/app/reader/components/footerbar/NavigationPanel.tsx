@@ -7,6 +7,7 @@ import { NavigationHandlers } from './types';
 import { getNavigationIcon } from './utils';
 import Button from '@/components/Button';
 import Slider from '@/components/Slider';
+import { isAndroidTablet } from '@/utils/tablet';
 import PageJumpInput from './PageJumpInput';
 
 interface NavigationPanelProps {
@@ -81,7 +82,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             <PageJumpInput bookKey={bookKey} showFraction className='text-base' />
           </div>
         )}
-        <div className='flex w-full items-center justify-between gap-x-6'>
+        {!isAndroidTablet() && (
           <Slider
             label={_('Reading Progress')}
             heightPx={sliderHeight}
@@ -89,7 +90,7 @@ export const NavigationPanel: React.FC<NavigationPanelProps> = ({
             initialValue={progressValue}
             onChange={handleProgressChange}
           />
-        </div>
+        )}
       </div>
       <div className='grid w-full grid-cols-[1fr_auto_1fr] items-center gap-x-6'>
         <div className='flex items-center justify-start gap-x-6'>

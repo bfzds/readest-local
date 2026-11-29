@@ -6,6 +6,7 @@ import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useTranslation } from '@/hooks/useTranslation';
+import { isAndroidTablet } from '@/utils/tablet';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { formatNumber, formatProgress, getReferencePageInfo } from '@/utils/progress';
 import { footerInfoVisible, footerReservesBand } from '../utils/footerBand';
@@ -42,6 +43,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
 
   const showDoubleBorder = viewSettings.vertical && viewSettings.doubleBorder;
   const isVertical = viewSettings.vertical;
+  const tablet = isAndroidTablet();
   const isEink = viewSettings.isEink;
   const { progressStyle: readingProgressStyle } = viewSettings;
 
@@ -193,7 +195,8 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     );
   }
 
-  const scrubEnabled = !isVertical && !!view?.goToFraction && !!pageInfo && pageInfo.total > 0;
+  const scrubEnabled =
+    !tablet && !isVertical && !!view?.goToFraction && !!pageInfo && pageInfo.total > 0;
   // A drag that starts and ends on the full-width strip makes the browser fire
   // a click on release — which would toggle the #5293 dismissed state and hide
   // the footer info after every scrub. Swallow that one click.
@@ -203,6 +206,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
   const [scrubHovered, setScrubHovered] = useState(false);
 
   useEffect(() => {
+    if (tablet) return;
     const DRAG_THRESHOLD = 8;
     const BUBBLE_MARGIN = 60;
     // Fractions within 0.1% of the last applied one can't move the view to a
@@ -326,7 +330,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       scrubThrottleRef.current?.cancel();
     };
-  }, []);
+  }, [tablet]);
 
   const onStripPointerDown = (e: React.PointerEvent) => {
     // A fresh press always re-arms the click: the suppression flag only lives
@@ -361,11 +365,15 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
   // target only where it sits on reserved margin space (paginated band,
   // scrolled band, vertical side column).
   const hasFooterContent = footerInfoVisible(viewSettings) || !!sectionLabel;
-  const stripTappable = hasFooterContent && (isVertical || footerReservesBand(viewSettings));
+  const stripTappable =
+    !tablet && hasFooterContent && (isVertical || footerReservesBand(viewSettings));
   const pillClass =
     viewSettings.scrolled &&
     !isVertical &&
-    'progress-pill eink-bordered pointer-events-auto cursor-pointer rounded-md bg-base-100/85 px-1.5';
+    clsx(
+      'progress-pill eink-bordered rounded-md bg-base-100/85 px-1.5',
+      !tablet && 'pointer-events-auto cursor-pointer',
+    );
   const showStatusInfo = hasTimeInfo || hasBatteryInfo;
 
   // Scrub visual layer geometry: the fill/handle must match the drag mapping,
@@ -451,9 +459,9 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
               }
             : undefined
         }
-        onPointerDown={onStripPointerDown}
-        onMouseEnter={() => setScrubHovered(true)}
-        onMouseLeave={() => setScrubHovered(false)}
+        onPointerDown={tablet ? undefined : onStripPointerDown}
+        onMouseEnter={tablet ? undefined : () => setScrubHovered(true)}
+        onMouseLeave={tablet ? undefined : () => setScrubHovered(false)}
         className={clsx(
           'progress-strip relative flex items-center',
           stripTappable && 'pointer-events-auto cursor-pointer',
@@ -482,7 +490,11 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
           >
             {pillClass ? (
               <span
-                className={clsx('no-scrollbar block whitespace-nowrap overflow-x-auto', pillClass)}
+                className={clsx(
+                  'block',
+                  tablet ? 'truncate' : 'no-scrollbar whitespace-nowrap overflow-x-auto',
+                  pillClass,
+                )}
                 title={sectionLabel}
               >
                 {sectionLabel}
@@ -573,7 +585,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
             mere hover reads as broken footer info). Decorative only — the
             whole strip remains the drag surface, and it fades with the
             dismissed state like the rest of the footer info. */}
-        {!isVertical && (
+        {!tablet && !isVertical && (
           <div
             data-testid='progress-track'
             aria-hidden='true'

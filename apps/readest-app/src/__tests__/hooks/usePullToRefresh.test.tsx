@@ -60,4 +60,19 @@ describe('usePullToRefresh', () => {
     expect(getByTestId('recent-shelf').style.transform).toBe('translateY(0)');
     expect(getByTestId('book-grid').style.transform).toBe('translateY(0)');
   });
+
+  it('leaves a claimed long-press drag to the shelf', () => {
+    const refresh = vi.fn();
+    const { getByTestId } = render(<Harness onRefresh={refresh} />);
+    const grid = getByTestId('book-grid');
+    const handle = document.createElement('div');
+    grid.appendChild(handle);
+    handle.dispatchEvent(touchEvent('touchstart', 100, 50));
+    const move = new Event('touchmove', { bubbles: true, cancelable: true });
+    move.preventDefault();
+    handle.dispatchEvent(move);
+    expect(grid.style.transform).toBe('');
+    handle.dispatchEvent(touchEvent('touchend', 100, 350));
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });

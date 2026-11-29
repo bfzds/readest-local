@@ -22,6 +22,7 @@ import {
   DEFAULT_VIEW_SETTINGS_CONFIG,
 } from './constants';
 import { getTargetLang, isCJKEnv } from '@/utils/misc';
+import { isAndroidTablet } from '@/utils/tablet';
 import { safeLoadJSON, safeSaveJSON } from './persistence';
 import { migratePageNavigationSettings } from '@/utils/serializer';
 
@@ -43,6 +44,7 @@ export function getDefaultViewSettings(ctx: Context): ViewSettings {
     ...DEFAULT_ANNOTATOR_CONFIG,
     ...DEFAULT_WORD_LENS_CONFIG,
     ...DEFAULT_VIEW_SETTINGS_CONFIG,
+    ...(!ctx.isEink && isAndroidTablet() ? { scrolled: true } : {}),
     ...(ctx.isEink ? DEFAULT_EINK_VIEW_SETTINGS : {}),
     ...(isCJKEnv() ? DEFAULT_CJK_VIEW_SETTINGS : {}),
     ...{ ...DEFAULT_TRANSLATOR_CONFIG, translateTargetLang: getTargetLang() },
@@ -162,21 +164,35 @@ export async function loadSettings(ctx: Context): Promise<SystemSettings> {
 
   migrateLibraryThenSort(settings);
 
+  // Older installs persisted the paginated defaults. Apply the tablet profile
+  // once so subsequent launches honor the reader's own changes.
+  let needsSave = false;
+  if (!ctx.isEink && !settings.tabletReadingDefaultsApplied && isAndroidTablet()) {
+    Object.assign(settings.globalViewSettings, {
+      scrolled: true,
+      scrolledDirection: 'vertical',
+      noContinuousScroll: false,
+    } satisfies Partial<ViewSettings>);
+    settings.tabletReadingDefaultsApplied = true;
+    needsSave = true;
+  }
+
   if (!settings.kosync.deviceId) {
     settings.kosync.deviceId = uuidv4();
-    await saveSettings(ctx.fs, settings);
+    needsSave = true;
   }
 
   if (!settings.bookorbit.deviceId) {
     settings.bookorbit.deviceId = uuidv4();
-    await saveSettings(ctx.fs, settings);
+    needsSave = true;
   }
 
   if (!settings.replicaDeviceId) {
     settings.replicaDeviceId = uuidv4();
-    await saveSettings(ctx.fs, settings);
+    needsSave = true;
   }
 
+  if (needsSave) await saveSettings(ctx.fs, settings);
   return settings;
 }
 

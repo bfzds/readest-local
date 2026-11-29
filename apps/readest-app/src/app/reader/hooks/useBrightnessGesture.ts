@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAndroidTablet } from '@/utils/tablet';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -43,7 +44,8 @@ export const useBrightnessGesture = (bookKey: string) => {
   const hasScreenBrightness = !!appService?.hasScreenBrightness;
   const viewSettings = getViewSettings(bookKey);
   const renderer = getView(bookKey)?.renderer;
-  const brightnessGestureEnabled = hasScreenBrightness && settings.swipeBrightnessGesture;
+  const brightnessGestureEnabled =
+    hasScreenBrightness && settings.swipeBrightnessGesture && !isAndroidTablet();
 
   const [overlayVisible, setOverlayVisible] = useState(false);
   const [overlayLevel, setOverlayLevel] = useState(0);
@@ -152,6 +154,7 @@ export const useBrightnessGesture = (bookKey: string) => {
 
   const registerBrightnessListeners = useCallback(
     (doc: Document) => {
+      if (isAndroidTablet()) return;
       const opts = { capture: true, passive: false } as const;
 
       const onTouchStart = (e: TouchEvent) => {

@@ -377,6 +377,7 @@ export interface WatchedFolderRule {
 
 export interface SystemSettings {
   version: number;
+  tabletReadingDefaultsApplied?: boolean;
   migrationVersion: number;
   localBooksDir: string;
   customRootDir?: string;

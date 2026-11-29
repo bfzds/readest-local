@@ -68,6 +68,10 @@ export const usePullToRefresh = (
       };
 
       function handleTouchMove(moveEvent: TouchEvent) {
+        if (moveEvent.defaultPrevented) {
+          activeTouchCleanup?.();
+          return;
+        }
         const el = ref.current;
         if (!el) return;
         if (isLoading) return;

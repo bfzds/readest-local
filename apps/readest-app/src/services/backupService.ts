@@ -41,6 +41,7 @@ export const BACKUP_SETTINGS_BLACKLIST = [
   'autoImportFlattenFolders',
   'autoImportFolderRules',
   'savedBookCoverForLockScreenPath',
+  'tabletReadingDefaultsApplied',
   // Per-device identity — restoring causes sync identity / HLC collisions.
   'replicaDeviceId',
   'kosync.deviceId',

@@ -7,6 +7,7 @@ import { useLongPress } from '@/hooks/useLongPress';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { eventDispatcher } from '@/utils/event';
 import { getOSPlatform } from '@/utils/misc';
+import { isAndroidTablet } from '@/utils/tablet';
 import { throttle } from '@/utils/throttle';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { BOOK_UNGROUPED_ID, BOOK_UNGROUPED_NAME } from '@/services/constants';
@@ -389,6 +390,24 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
         onKeyDown={handleKeyDown}
         {...itemDataAttrs}
         {...handlers}
+        onClickCapture={(event) => {
+          // BookItem consumes bubbling clicks. Route the native tap here before
+          // it reaches the cover, leaving nested action buttons to their own handlers.
+          if (
+            isAndroidTablet() &&
+            !isSelectMode &&
+            (event.nativeEvent as PointerEvent).pointerType === 'touch' &&
+            !(event.target as Element).closest('button,input,textarea,a')
+          ) {
+            event.stopPropagation();
+            handleOpenItem();
+          }
+        }}
+        onPointerDown={(event) => {
+          // Tablet touch uses the shelf sensor for dragging and native click for a tap.
+          if (event.pointerType === 'touch' && !isSelectMode && isAndroidTablet()) return;
+          handlers.onPointerDown(event);
+        }}
       >
         <div className='flex h-full flex-col justify-end'>
           {'format' in item ? (

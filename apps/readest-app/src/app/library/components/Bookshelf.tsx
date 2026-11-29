@@ -30,6 +30,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { isAndroidTablet } from '@/utils/tablet';
 import { navigateToLibrary, navigateToReader, showReaderWindow } from '@/utils/nav';
 import {
   createBookFilter,
@@ -1363,21 +1364,32 @@ const Bookshelf: React.FC<BookshelfProps> = ({
 
   useEffect(() => {
     const DRAG_THRESHOLD = 8;
-
+    let dragPointerId: number | null = null;
+    let touchId: number | null = null;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    let suppressClick = false;
+    const resetTouch = () => {
+      clearTimeout(holdTimer);
+      touchId = null;
+    };
+    const sourceAt = (target: EventTarget | null) => {
+      if (!(target instanceof Element) || isSelectModeRef.current) return null;
+      if (!autofocusRef.current?.contains(target) || target.closest('button,input,textarea,a'))
+        return null;
+      const cell = target.closest<HTMLElement>('[data-book-hash],[data-group-name]');
+      if (cell?.dataset['bookHash'])
+        return { kind: 'book' as const, hash: cell.dataset['bookHash'] };
+      if (cell?.dataset['groupName'])
+        return { kind: 'group' as const, groupName: cell.dataset['groupName'] };
+      return null;
+    };
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
-      // 选择模式下格子上的按下是"选中"，不得顺手进入拖拽（交换/归组），
-      // 否则多选时轻拖即触发排序交换，与用户意图相悖。
-      if (isSelectModeRef.current) return;
-      const el = e.target as HTMLElement | null;
-      const bookEl = el?.closest?.('[data-book-hash]');
-      const groupEl = bookEl ? null : (el?.closest?.('[data-group-name]') ?? null);
-      const source = bookEl
-        ? { kind: 'book' as const, hash: bookEl.getAttribute('data-book-hash') ?? '' }
-        : groupEl
-          ? { kind: 'group' as const, groupName: groupEl.getAttribute('data-group-name') ?? '' }
-          : null;
+      if (e.button !== 0 || !e.isPrimary || (e.pointerType === 'touch' && isAndroidTablet()))
+        return;
+      suppressClick = false;
+      const source = sourceAt(e.target);
       if (!source) return;
+      dragPointerId = e.pointerId;
       dragSourceRef.current = source;
       dragStartPosRef.current = { x: e.clientX, y: e.clientY };
       dragActiveRef.current = false;
@@ -1415,9 +1427,14 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           id: bc.getAttribute('data-drop-target-group') ?? '',
         };
       }
-      const b = (under?.closest?.('[data-book-hash]') as HTMLElement | null) ?? null;
+      const b = under?.closest<HTMLElement>('[data-book-hash]');
       if (b)
-        return { el: b, unit: 'book', kind: 'swap', id: b.getAttribute('data-book-hash') ?? '' };
+        return {
+          el: b,
+          unit: 'book',
+          kind: 'swap',
+          id: b.dataset['bookHash'] ?? '',
+        };
       return null;
     };
 
@@ -1472,39 +1489,38 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       });
     };
 
-    const onPointerMove = (e: PointerEvent) => {
+    const beginDrag = () => {
       const source = dragSourceRef.current;
       if (!source) return;
+      dragActiveRef.current = true;
+      const draggedBook =
+        source.kind === 'group'
+          ? (libraryBooks.find(
+              (b) =>
+                b.groupName === source.groupName || b.groupName?.startsWith(source.groupName + '/'),
+            ) ?? null)
+          : (libraryBooks.find((b) => b.hash === source.hash) ?? null);
+      setDragGhostBook(draggedBook);
+      setDragGhostLabel(source.kind === 'group' ? source.groupName : (draggedBook?.title ?? ''));
+      setShowDragGhost(true);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerId !== dragPointerId || !dragSourceRef.current) return;
       if (!dragActiveRef.current) {
         const start = dragStartPosRef.current;
-        if (!start) return;
-        const dx = e.clientX - start.x;
-        const dy = e.clientY - start.y;
-        if (dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD) return;
-        dragActiveRef.current = true;
-        e.preventDefault(); // hold off text selection / native link drag
-        const draggedBook =
-          source.kind === 'group'
-            ? (libraryBooks.find(
-                (b) =>
-                  b.groupName === source.groupName ||
-                  b.groupName?.startsWith(source.groupName + '/'),
-              ) ?? null)
-            : (libraryBooks.find((b) => b.hash === source.hash) ?? null);
-        setDragGhostBook(draggedBook);
-        setDragGhostLabel(source.kind === 'group' ? source.groupName : (draggedBook?.title ?? ''));
-        setShowDragGhost(true);
-      } else {
-        e.preventDefault();
+        if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
+        beginDrag();
       }
+      e.preventDefault();
       pendingDragPosRef.current = { x: e.clientX, y: e.clientY };
       scheduleDragFrame();
     };
 
-    const onPointerUp = async (e: PointerEvent) => {
+    const dropAt = async (clientX: number, clientY: number) => {
       const wasDragging = dragActiveRef.current;
       const source = dragSourceRef.current;
-      const target = resolveHoverTarget(e.clientX, e.clientY);
+      const target = wasDragging ? resolveHoverTarget(clientX, clientY) : null;
       endShelfDrag();
       if (!wasDragging || !source || !target) return;
 
@@ -1661,10 +1677,21 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       }
     };
 
-    const onPointerCancel = () => endShelfDrag();
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== dragPointerId) return;
+      dragPointerId = null;
+      void dropAt(e.clientX, e.clientY);
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId !== dragPointerId) return;
+      dragPointerId = null;
+      endShelfDrag();
+    };
     // Escape 取消进行中的拖拽：放下前允许反悔，不做任何排序/归组改动。
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dragActiveRef.current) {
+      if (e.key === 'Escape' && (dragActiveRef.current || touchId !== null)) {
+        resetTouch();
+        dragPointerId = null;
         endShelfDrag();
       }
     };
@@ -1673,16 +1700,94 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       dragGhostSizeRef.current = null;
     };
 
+    // Match upstream's touch sensor: allow scrolling until a stationary 350ms hold,
+    // then follow the original touch even if Android cancels its pointer stream.
+    const cancelTouch = () => {
+      if (touchId === null) return;
+      resetTouch();
+      endShelfDrag();
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return cancelTouch();
+      suppressClick = false;
+      const source = sourceAt(e.target);
+      const first = e.touches[0];
+      if (!source || !first) return;
+      touchId = first.identifier;
+      const point = { x: first.clientX, y: first.clientY };
+      dragStartPosRef.current = point;
+      dragSourceRef.current = source;
+      holdTimer = setTimeout(() => {
+        suppressClick = true;
+        setBlankContextMenu(null);
+        beginDrag();
+        pendingDragPosRef.current = point;
+        scheduleDragFrame();
+      }, 350);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (touchId === null) return;
+      const finger = Array.from(e.changedTouches).find((t) => t.identifier === touchId);
+      if (!finger) return;
+      const point = { x: finger.clientX, y: finger.clientY };
+      const start = dragStartPosRef.current;
+      if (!dragActiveRef.current) {
+        if (start && Math.hypot(point.x - start.x, point.y - start.y) > DRAG_THRESHOLD)
+          cancelTouch();
+        return;
+      }
+      if (!e.cancelable) return cancelTouch();
+      e.preventDefault();
+      pendingDragPosRef.current = point;
+      scheduleDragFrame();
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (touchId === null) return;
+      const finger = Array.from(e.changedTouches).find((t) => t.identifier === touchId);
+      if (!finger) return;
+      resetTouch();
+      if (dragActiveRef.current && e.cancelable) e.preventDefault();
+      void dropAt(finger.clientX, finger.clientY);
+    };
+    const blockMenu = (e: MouseEvent) => {
+      if (touchId !== null || suppressClick) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const blockClick = (e: MouseEvent) => {
+      if (suppressClick) {
+        suppressClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const tablet = isAndroidTablet();
+    if (tablet) {
+      window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+      window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+      window.addEventListener('touchcancel', cancelTouch, true);
+      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+      window.addEventListener('contextmenu', blockMenu, true);
+      window.addEventListener('click', blockClick, true);
+    }
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', onPointerUp, true);
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onWindowResize);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      resetTouch();
+      window.removeEventListener('touchstart', onTouchStart, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', cancelTouch, true);
+      window.removeEventListener('touchmove', onTouchMove, true);
+      window.removeEventListener('contextmenu', blockMenu, true);
+      window.removeEventListener('click', blockClick, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
       window.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onWindowResize);

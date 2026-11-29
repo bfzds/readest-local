@@ -5,6 +5,7 @@ import {
   shouldActivate,
 } from '@/app/reader/utils/autoScrollSpeedGesture';
 import { AutoScrollState } from './useAutoScroll';
+import { isAndroidTablet } from '@/utils/tablet';
 
 const OVERLAY_HIDE_DELAY_MS = 600;
 
@@ -45,6 +46,7 @@ export const useAutoScrollSpeedGesture = (autoScroll: AutoScrollState) => {
 
   const registerSpeedListeners = useCallback(
     (doc: Document) => {
+      if (isAndroidTablet()) return;
       const opts = { capture: true, passive: false } as const;
 
       const onTouchStart = (e: TouchEvent) => {
