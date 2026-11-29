@@ -68,6 +68,10 @@ jobs:
           targets: aarch64-linux-android
       - name: Set NDK_HOME (runner-provided)
         run: echo "NDK_HOME=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)" >> $GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/readest-app/src-tauri
+          cache-targets: false
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Set up vendors (pdfjs/simplecc/jieba)
@@ -97,7 +101,7 @@ jobs:
       - name: Sign APK (throwaway debug key)
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-          APK=$(ls gen/android/app/build/outputs/apk/universal/*release*.apk | head -1)
+          APK=$(ls apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/universal/*release*.apk | head -1)
           keytool -genkeypair -v -keystore signing.keystore -alias readest-local \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass readest-local-key -keypass readest-local-key \
