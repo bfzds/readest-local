@@ -193,6 +193,9 @@ struct SingleInstancePayload {
     cwd: String,
 }
 
+// 移动端入口：Android/iOS 构建依赖此宏生成 JNI 入口（桌面构建无影响）。
+// 本分叉曾移除 Android 目标（cc683f6），恢复安卓适配时需加回（与上游 0.12.1 一致）。
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // B-7 复核：在任何 WebView 保存发生之前记录本进程启动时间，供陈旧
     // library.lock 恢复判定（启动前遗留锁可安全收走，本进程创建的活锁不抢）。

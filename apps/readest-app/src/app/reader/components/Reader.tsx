@@ -12,6 +12,12 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useScreenWakeLock } from '@/hooks/useScreenWakeLock';
 import { useScreenBrightness } from '@/app/reader/hooks/useScreenBrightness';
 import { interceptWindowOpen } from '@/utils/open';
+import { useRouter } from 'next/navigation';
+import { eventDispatcher } from '@/utils/event';
+import { useDeviceControlStore } from '@/store/deviceStore';
+import { useReaderStore } from '@/store/readerStore';
+import { useSidebarStore } from '@/store/sidebarStore';
+import { useNotebookStore } from '@/store/notebookStore';
 import { mountAdditionalFonts } from '@/styles/fonts';
 import { isTauriAppPlatform } from '@/services/environment';
 import { getSysFontsList } from '@/utils/bridge';
@@ -45,11 +51,22 @@ Z-Index Layering Guide:
      • Main reading area or background content.
 */
 
+// Android 端才启用 back 拦截（桌面/web 无返回手势语义）。
+// 分叉的 AppService 类型未暴露 isAndroidApp，这里用平台 + UA 组合判定。
+const isAndroidApp = isTauriAppPlatform() && /Android/.test(navigator.userAgent);
+
 const Reader: React.FC<{ ids?: string }> = ({ ids }) => {
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
   const { libraryLoaded } = useLibrary();
   const { isRoundedWindow } = useThemeStore();
+  const router = useRouter();
+  const { acquireBackKeyInterception, releaseBackKeyInterception } = useDeviceControlStore();
+  const { sideBarBookKey } = useSidebarStore();
+  const { isSideBarVisible, isSideBarPinned } = useSidebarStore();
+  const { getIsSideBarVisible, setSideBarVisible } = useSidebarStore();
+  const { isNotebookVisible, isNotebookPinned } = useNotebookStore();
+  const { getIsNotebookVisible, setNotebookVisible } = useNotebookStore();
 
   useTheme({ systemUIVisible: settings.alwaysShowStatusBar, appThemeColor: 'base-100' });
   useScreenWakeLock(settings.screenWakeLock, appService?.hasWindow);
@@ -63,6 +80,59 @@ const Reader: React.FC<{ ids?: string }> = ({ ids }) => {
     }
     initDayjs(getLocale());
   }, []);
+
+  // Android 返回手势/返回键：阅读页开启拦截，由前端按 UI 状态分层回退，
+  // 最终 router.back() 返回书库（与上游 0.12.1 一致）。
+  const handleKeyDown = (event: CustomEvent) => {
+    if (event.detail.keyName === 'Back') {
+      const { hoveredBookKey, setHoveredBookKey } = useReaderStore.getState();
+      if (hoveredBookKey) {
+        setHoveredBookKey('');
+        (document.activeElement as HTMLElement)?.blur();
+      } else if (getIsSideBarVisible() && !isSideBarPinned) {
+        setSideBarVisible(false);
+      } else if (getIsNotebookVisible() && !isNotebookPinned) {
+        setNotebookVisible(false);
+      } else {
+        eventDispatcher.dispatch('close-reader');
+        // Android 进阅读器一律 router.replace（见 utils/nav.ts），历史栈里没有
+        // 可靠的可回退条目：router.back() 会退到更早的阅读页条目（表现为返回
+        // 手势「无效」）。回书库用 replace 而非 push——push 与 ViewTransitions
+        // 包装器存在竞态（见 utils/nav.ts 的注释），会间歇性丢失导航。
+        router.replace('/library');
+      }
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (!isAndroidApp) return;
+    acquireBackKeyInterception();
+    return () => {
+      releaseBackKeyInterception();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAndroidApp]);
+
+  useEffect(() => {
+    if (isAndroidApp) {
+      eventDispatcher.onSync('native-key-down', handleKeyDown);
+    }
+    return () => {
+      if (isAndroidApp) {
+        eventDispatcher.offSync('native-key-down', handleKeyDown);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isAndroidApp,
+    sideBarBookKey,
+    isSideBarPinned,
+    isSideBarVisible,
+    isNotebookPinned,
+    isNotebookVisible,
+  ]);
 
   return libraryLoaded && settings.globalReadSettings ? (
     <div
