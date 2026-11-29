@@ -396,3 +396,38 @@ if (typeof HTMLMediaElement !== 'undefined') {
   HTMLMediaElement.prototype.pause = () => {};
   HTMLMediaElement.prototype.load = () => {};
 }
+
+// Node ≥26 ships an experimental global `localStorage` that is unusable without
+// `--localstorage-file`: accessing it only warns and yields undefined. That
+// (non-functional) global shadows the jsdom window property, so the vitest
+// jsdom environment ends up with no working storage and every localStorage
+// call in tests throws. Provide an in-memory Storage whenever the real one is
+// not functional — sufficient for tests, which never need cross-process state.
+if (typeof globalThis.localStorage?.clear !== 'function') {
+  const entries = new Map<string, string>();
+  const storage: Storage = {
+    get length(): number {
+      return entries.size;
+    },
+    key(index: number): string | null {
+      return Array.from(entries.keys())[index] ?? null;
+    },
+    getItem(key: string): string | null {
+      return entries.get(String(key)) ?? null;
+    },
+    setItem(key: string, value: string): void {
+      entries.set(String(key), String(value));
+    },
+    removeItem(key: string): void {
+      entries.delete(String(key));
+    },
+    clear(): void {
+      entries.clear();
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: storage,
+    configurable: true,
+    writable: true,
+  });
+}
