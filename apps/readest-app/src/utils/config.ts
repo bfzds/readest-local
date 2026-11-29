@@ -1,18 +1,25 @@
 import { ViewSettings } from '@/types/book';
+import { isAndroidTablet } from './tablet';
+import { getRenderedFontSize } from '@/utils/style';
 
 export const getMaxInlineSize = (viewSettings: ViewSettings) => {
   const isVertical = viewSettings.vertical;
   const screenWidth = window.innerWidth;
   const screenHeight = window.innerHeight;
 
-  const screenAspectRatio = isVertical ? screenHeight / screenWidth : screenWidth / screenHeight;
-  const isUnfoldedScreen = screenAspectRatio < 1.3 && screenAspectRatio > 0.77 && screenWidth > 600;
+  if (isVertical) return Math.max(screenWidth, screenHeight, 720, viewSettings.maxInlineSize);
+  if (viewSettings.maxInlineSizeManual) return viewSettings.maxInlineSize;
 
-  return isVertical
-    ? Math.max(screenWidth, screenHeight, 720, viewSettings.maxInlineSize)
-    : isUnfoldedScreen
-      ? viewSettings.maxInlineSize * 0.8
-      : viewSettings.maxInlineSize;
+  // In wide tablet scroll, 40 full-width glyphs at the default mobile font
+  // occupy 900 of 1219 CSS pixels. Foliate centers and shrinks the column.
+  const fontSize = getRenderedFontSize(viewSettings);
+  const wideScroll =
+    viewSettings.scrolled &&
+    viewSettings.scrolledDirection !== 'horizontal' &&
+    screenWidth >= 960 &&
+    screenWidth > screenHeight &&
+    isAndroidTablet();
+  return Math.round(Math.min(Math.max(fontSize * (wideScroll ? 40 : 34), 640), 1150));
 };
 
 export const getDefaultMaxInlineSize = () => {

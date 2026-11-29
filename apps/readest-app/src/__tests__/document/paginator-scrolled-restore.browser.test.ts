@@ -139,6 +139,52 @@ describe('Paginator scrolled-mode restore over a background-image section (brows
     }
   });
 
+  it('keeps the first manually scrolled paragraph visible after narrowing the reader', async () => {
+    paginator = createPaginator();
+    paginator.setAttribute('flow', 'scrolled');
+    paginator.setAttribute('no-continuous-scroll', '');
+    paginator.open(book);
+    await paginator.goTo({ index: 1, anchor: 0 });
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 350));
+    await pause();
+    const scroller = paginator.shadowRoot!.getElementById('container')!;
+    const doc = paginator.getContents().find((c) => c.index === 1)!.doc;
+    const frame = doc.defaultView!.frameElement!;
+    scroller.scrollTop = 1000;
+    await pause();
+    expect(scroller.scrollTop).toBeGreaterThan(500);
+    const top = () => scroller.getBoundingClientRect().top - frame.getBoundingClientRect().top;
+    const paragraph = [...doc.querySelectorAll('p')].find((p) => {
+      const y = p.getBoundingClientRect().top - top();
+      return y >= 10 && y < 200;
+    });
+    expect(paragraph).toBeTruthy();
+    paginator.style.width = '380px';
+    await pause();
+    expect(paragraph!.getBoundingClientRect().bottom).toBeGreaterThan(top());
+    expect(paragraph!.getBoundingClientRect().top).toBeLessThan(top() + scroller.clientHeight);
+  });
+
+  it('reports reading progress during an uninterrupted scroll', async () => {
+    paginator = createPaginator();
+    paginator.setAttribute('flow', 'scrolled');
+    paginator.setAttribute('no-continuous-scroll', '');
+    paginator.open(book);
+    await paginator.goTo({ index: 1, anchor: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const scroller = paginator.shadowRoot!.getElementById('container')!;
+    let reported = false;
+    paginator.addEventListener('relocate', (e) => {
+      if ((e as CustomEvent).detail.reason === 'scroll') reported = true;
+    });
+    const start = performance.now();
+    while (performance.now() - start < 1500) {
+      scroller.scrollTop += 12;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(reported).toBe(true);
+  });
+
   // Regression: reopening a book in scrolled mode jumped from the saved
   // paragraph to the top of the chapter. The chapter's preceding section is a
   // full-page illustration whose body background image is loaded lazily (a

@@ -90,6 +90,11 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
   const resetToDefaults = useResetViewSettings();
 
   const handleReset = () => {
+    const current =
+      getViewSettings(bookKey) ?? useSettingsStore.getState().settings.globalViewSettings;
+    if (current.maxInlineSizeManual) {
+      void saveViewSettings(envConfig, bookKey, 'maxInlineSizeManual', false, false, false);
+    }
     resetToDefaults({
       paragraphMargin: setParagraphMargin,
       lineHeight: setLineHeight,
@@ -274,8 +279,6 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
   useEffect(() => {
     if (maxInlineSize === viewSettings.maxInlineSize) return;
     saveViewSettings(envConfig, bookKey, 'maxInlineSize', maxInlineSize, false, false);
-    const newViewSettings = getViewSettings(bookKey)!;
-    view?.renderer.setAttribute('max-inline-size', `${getMaxInlineSize(newViewSettings)}px`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maxInlineSize]);
 
@@ -428,6 +431,10 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
   const langCode = getBookLangCode(bookData?.bookDoc?.metadata?.language);
   const mightBeRTLBook = MIGHT_BE_RTL_LANGS.includes(langCode) || isCJKEnv();
   const isVertical = viewSettings.vertical || writingMode.includes('vertical');
+  const displayedColumnWidth =
+    isVertical || viewSettings.maxInlineSizeManual || typeof window === 'undefined'
+      ? maxInlineSize
+      : getMaxInlineSize(viewSettings);
 
   return (
     <div className='my-4 w-full space-y-6'>
@@ -638,8 +645,12 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
         />
         <NumberInput
           label={viewSettings.vertical ? _('Maximum Column Height') : _('Maximum Column Width')}
-          value={maxInlineSize}
-          onChange={setMaxInlineSize}
+          value={displayedColumnWidth}
+          onChange={(width) => {
+            if (width === displayedColumnWidth) return;
+            void saveViewSettings(envConfig, bookKey, 'maxInlineSizeManual', true, false, false);
+            setMaxInlineSize(width);
+          }}
           disabled={false}
           min={200}
           max={9999}

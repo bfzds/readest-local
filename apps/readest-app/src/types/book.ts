@@ -348,6 +348,9 @@ export interface BookLayout {
   volumeKeysToFlip: boolean;
   maxColumnCount: number;
   maxInlineSize: number;
+  // 用户是否在布局面板手动设置过「最大行内尺寸」：false（默认）时限宽跟随字号联动
+  // （见 utils/config.ts getMaxInlineSize），true 时完全尊重 maxInlineSize 的值。
+  maxInlineSizeManual?: boolean;
   maxBlockSize: number;
   writingMode: WritingMode;
   vertical: boolean;

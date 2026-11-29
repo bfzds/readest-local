@@ -98,6 +98,28 @@ describe('Paginator scrolled mode (browser)', () => {
     expect(paginator.primaryIndex).toBe(idx);
   });
 
+  it('centers a landscape tablet column and fits it inside a narrow split window', async () => {
+    paginator = createPaginator();
+    paginator.style.width = '1219px';
+    paginator.style.height = '813px';
+    await paginator.open(book);
+    paginator.setAttribute('max-inline-size', '900px');
+    paginator.setAttribute('flow', 'scrolled');
+    const index = book.sections!.findIndex((s) => s.linear !== 'no');
+    const stabilized = waitForStabilized(paginator);
+    await paginator.goTo({ index });
+    await stabilized;
+    const doc = paginator.getContents().find((section) => section.index === index)!.doc;
+    const bounds = () => doc.body.getBoundingClientRect();
+    expect(bounds().width).toBeCloseTo(900, 0);
+    expect(
+      Math.abs(bounds().left - (doc.documentElement.clientWidth - bounds().right)),
+    ).toBeLessThan(2);
+    paginator.style.width = '680px';
+    await expect.poll(() => bounds().width).toBeLessThanOrEqual(680);
+    expect(doc.documentElement.scrollWidth).toBeLessThanOrEqual(680);
+  });
+
   it('should use columnCount=1 in scrolled mode regardless of width', async () => {
     paginator = createPaginator();
     paginator.open(book);

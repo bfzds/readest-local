@@ -29,6 +29,7 @@ import {
   applyImageStyle,
   applyNamespacedAttributes,
   applyScrollbarStyle,
+  applyOrientationMedia,
   applyScrollModeClass,
   applyThemeModeClass,
   applyTranslationStyle,
@@ -125,6 +126,11 @@ export const getProgressFraction = (progress: BookConfig['progress']): number =>
   const [current, total] = progress ?? [];
   if (!current || !total || total <= 0) return 0;
   return Math.min(1, Math.max(0, current / total));
+};
+
+const isLandscapeBox = (el: Element) => {
+  const { width, height } = el.getBoundingClientRect();
+  return width > height;
 };
 
 const FoliateViewer: React.FC<{
@@ -411,6 +417,8 @@ const FoliateViewer: React.FC<{
       applyScrollableStyle(detail.doc);
       applyTableTouchScroll(detail.doc);
       applyThemeModeClass(detail.doc, isDarkMode);
+      if (viewRef.current && !bookData?.isFixedLayout)
+        applyOrientationMedia(detail.doc, isLandscapeBox(viewRef.current));
       applyScrollModeClass(detail.doc, viewSettings.scrolled || false);
       applyScrollbarStyle(document, viewSettings.hideScrollbar || false);
       keepTextAlignment(detail.doc);
@@ -704,7 +712,16 @@ const FoliateViewer: React.FC<{
       const transformTarget = book.transformTarget;
       transformTarget?.addEventListener('load', onTransformLoad);
       transformTarget?.addEventListener('data', onTransformData);
+      let landscape = isLandscapeBox(view);
+      const orientationObserver = new ResizeObserver(() => {
+        const next = isLandscapeBox(view);
+        if (next === landscape) return;
+        landscape = next;
+        for (const { doc } of view.renderer.getContents()) applyOrientationMedia(doc, landscape);
+      });
+      if (!bookData?.isFixedLayout) orientationObserver.observe(view);
       cleanupViewListeners = () => {
+        orientationObserver.disconnect();
         transformTarget?.removeEventListener('load', onTransformLoad);
         transformTarget?.removeEventListener('data', onTransformData);
       };
@@ -932,6 +949,29 @@ const FoliateViewer: React.FC<{
     viewSettings?.contrast,
     viewSettings?.hideScrollbar,
   ]);
+
+  // Settings can be mutated in place. Compare the rendered width itself:
+  // writing the same attribute makes the paginator lay out the chapter again.
+  useEffect(() => {
+    if (bookDoc.rendition?.layout === 'pre-paginated') return;
+    const updateWidth = () => {
+      const settings = getViewSettings(bookKey);
+      const renderer = viewRef.current?.renderer;
+      if (!settings || !renderer) return;
+      const width = `${getMaxInlineSize(settings)}px`;
+      if (renderer.getAttribute('max-inline-size') !== width) {
+        renderer.setAttribute('max-inline-size', width);
+      }
+    };
+    const unsubscribe = useReaderStore.subscribe((state, prev) => {
+      if (state.viewStates[bookKey] !== prev.viewStates[bookKey]) updateWidth();
+    });
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [bookKey, bookDoc.rendition?.layout, getViewSettings]);
 
   useEffect(() => {
     const mountCustomFonts = async () => {
