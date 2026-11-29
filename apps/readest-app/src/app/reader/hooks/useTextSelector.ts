@@ -3,6 +3,8 @@ import { BookNote } from '@/types/book';
 import { Insets } from '@/types/misc';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookDataStore } from '@/store/bookDataStore';
+import { getOSPlatform } from '@/utils/misc';
+import { LINK_TOUCH_HOLD_CLASS } from '@/utils/style';
 import { eventDispatcher } from '@/utils/event';
 import {
   focusCaretWindowPos,
@@ -12,6 +14,7 @@ import {
   Point,
   TextSelection,
   trimRangeWhitespaceAroundPoint,
+  trimNoteMarkersFromWordRange,
 } from '@/utils/sel';
 import { Corner, useAutoPageTurn } from './useAutoPageTurn';
 import { useInstantAnnotation } from './useInstantAnnotation';
@@ -90,6 +93,17 @@ export const useTextSelector = (
   // Latest pointer position in window coords (from pointermove or native
   // touchmove): an auto-turn engagement signal alongside the caret.
   const pointerPos = useRef<{ x: number; y: number } | null>(null);
+  // A touch gesture that starts with nothing selected and whose selection
+  // appears in one step made the browser's word selection (long-press or
+  // double-tap). A handle drag starts from a selection; a long-press that goes
+  // on to drag changes the range again. `range` is the first selection seen.
+  const touchWordGestureRef = useRef<{ range: Range | null; changed: boolean } | null>(null);
+  // The live range a word gesture normalized. Re-applying it fires a
+  // selectionchange that must publish the same normalized selection.
+  const wordGestureRef = useRef<{
+    range: Range;
+    trimPoint?: { node: Node; offset: number } | null;
+  } | null>(null);
   const mouseDoubleClickRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   // While we mutate the DOM selection ourselves (handle suppression, custom
@@ -131,15 +145,42 @@ export const useTextSelector = (
     return sel && sel.toString().trim().length > 0 && sel.rangeCount > 0;
   };
 
+  const isSameRange = (a: Range, b: Range) =>
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset;
+
+  // Feed the current selection to the touch word-gesture check and report
+  // whether it is still the one-step word selection.
+  const isTouchWordSelection = (sel: Selection) => {
+    const gesture = touchWordGestureRef.current;
+    if (!gesture || !isValidSelection(sel)) return false;
+    const range = sel.getRangeAt(0);
+    if (!gesture.range) gesture.range = range.cloneRange();
+    else if (!isSameRange(range, gesture.range)) gesture.changed = true;
+    return !gesture.changed;
+  };
+
   const makeSelection = async (
     sel: Selection,
     index: number,
     rebuildRange = false,
     handlesSuppressed = false,
     trimPoint?: { node: Node; offset: number } | null,
+    wordGesture = false,
   ) => {
     isTextSelected.current = true;
     const liveRange = sel.getRangeAt(0);
+    const lastGesture = wordGestureRef.current;
+    if (wordGesture) {
+      wordGestureRef.current = { range: liveRange.cloneRange(), trimPoint };
+    } else if (lastGesture && isSameRange(liveRange, lastGesture.range)) {
+      trimPoint = lastGesture.trimPoint;
+      wordGesture = true;
+    } else {
+      wordGestureRef.current = null;
+    }
     if (rebuildRange) {
       sel.removeAllRanges();
       sel.addRange(liveRange);
@@ -147,8 +188,9 @@ export const useTextSelector = (
     // Selection.getRangeAt() returns the live, associated Range by reference.
     // Clone only for double-click normalization so native touch paths retain
     // their established Range behavior and browser handles stay untouched.
-    const range = trimPoint ? liveRange.cloneRange() : liveRange;
+    const range = trimPoint || wordGesture ? liveRange.cloneRange() : liveRange;
     if (trimPoint) trimRangeWhitespaceAroundPoint(range, trimPoint.node, trimPoint.offset);
+    if (wordGesture) trimNoteMarkersFromWordRange(range);
     const progress = getProgress(bookKey);
     setSelection({
       key: bookKey,
@@ -249,6 +291,14 @@ export const useTextSelector = (
 
   const handlePointerDown = (doc: Document, index: number, ev: PointerEvent) => {
     lastPointerType.current = ev.pointerType;
+    const isTouchPress = ev.pointerType === 'touch' || ev.pointerType === 'pen';
+    touchWordGestureRef.current =
+      isTouchPress && !isValidSelection(doc.getSelection() as Selection)
+        ? { range: null, changed: false }
+        : null;
+    if (ev.pointerType === 'touch' && getOSPlatform() === 'android') {
+      doc.documentElement.classList.add(LINK_TOUCH_HOLD_CLASS);
+    }
     isPointerDown.current = true;
 
     if (isInstantAnnotationEnabled()) {
@@ -351,8 +401,9 @@ export const useTextSelector = (
     noteCorner(corner, (c) => inCorner(c, doc));
   };
 
-  const handlePointerCancel = (_doc: Document, _index: number, _ev: PointerEvent) => {
+  const handlePointerCancel = (doc: Document, _index: number, _ev: PointerEvent) => {
     isPointerDown.current = false;
+    doc.documentElement.classList.remove(LINK_TOUCH_HOLD_CLASS);
     mouseDoubleClickRef.current = null;
     // A pending still-hold that never engaged: drop it so a swipe-takeover
     // (Android fires pointercancel when the browser starts scrolling) keeps its
@@ -404,11 +455,12 @@ export const useTextSelector = (
     // No isUpToPopup latch here: a double-tap is two taps both consumed by the
     // double-click detection, so no trailing single-click follows that would
     // dismiss the popup — the next deliberate tap should dismiss it normally.
-    await makeSelection(sel, index, false);
+    await makeSelection(sel, index, false, false, null, true);
   };
 
   const handlePointerUp = async (doc: Document, index: number, ev?: PointerEvent) => {
     isPointerDown.current = false;
+    doc.documentElement.classList.remove(LINK_TOUCH_HOLD_CLASS);
     const mouseDoubleClick = mouseDoubleClickRef.current;
     mouseDoubleClickRef.current = null;
     // A tap (or a long-press shorter than the hold) that never engaged: drop the
@@ -464,7 +516,7 @@ export const useTextSelector = (
       // iOS selections go through the same path as desktop.
       if (isPointerInside) {
         isUpToPopup.current = true;
-        makeSelection(sel, index, true, false, trimPoint);
+        makeSelection(sel, index, true, false, trimPoint, !!trimPoint || isTouchWordSelection(sel));
       }
     } else if (isTextSelected.current) {
       // The selection was cleared during the pointer drag — a click on blank
@@ -504,7 +556,7 @@ export const useTextSelector = (
       if (selectionPosition.current === null) {
         selectionPosition.current = view?.renderer?.containerPosition ?? null;
       }
-      makeSelection(sel, index, false);
+      makeSelection(sel, index, false, false, null, isTouchWordSelection(sel));
     } else if (isTextSelected.current) {
       handleDismissPopup();
       isTextSelected.current = false;
@@ -538,6 +590,8 @@ export const useTextSelector = (
     const sel = doc.getSelection() as Selection;
     const viewSettings = getViewSettings(bookKey);
 
+    const touchWordGesture = isTouchWordSelection(sel);
+
     // Auto page-turn (#1354): the selection caret is one of the engagement
     // signals on every platform. Feed it into the same dwell machine the
     // pointer uses.
@@ -568,7 +622,7 @@ export const useTextSelector = (
         // section (#873-related Android regression).
         selectionPosition.current = view?.renderer?.containerPosition ?? null;
       }
-      makeSelection(sel, index, false);
+      makeSelection(sel, index, false, false, null, touchWordGesture);
     } else {
       // Selection cleared (e.g. clicking outside the selection).
       // Dismiss immediately on all platforms.
