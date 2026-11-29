@@ -83,7 +83,7 @@ const BookItem: React.FC<BookItemProps> = ({
           coverFit === 'crop' && 'shadow-md',
           isHighlighted && 'ring-2 ring-blue-500 ring-offset-2 ring-offset-base-100',
           mode === 'grid' && 'items-end',
-          mode === 'list' && 'min-w-20 items-center',
+          mode === 'list' && 'w-20 shrink-0 items-center',
         )}
         style={bookitemMainStyle}
       >
@@ -113,7 +113,7 @@ const BookItem: React.FC<BookItemProps> = ({
       </div>
       <div
         className={clsx(
-          'flex w-full flex-col p-0',
+          'flex min-w-0 w-full flex-col p-0',
           mode === 'grid' && 'pt-2',
           mode === 'list' && 'gap-1 py-0',
         )}
@@ -123,7 +123,7 @@ const BookItem: React.FC<BookItemProps> = ({
             className={clsx(
               'overflow-hidden text-ellipsis font-semibold',
               mode === 'grid' && 'block whitespace-nowrap text-[0.6em] text-xs',
-              mode === 'list' && 'line-clamp-1 text-base',
+              mode === 'list' && 'text-base max-sm:[overflow-wrap:anywhere] sm:line-clamp-1',
             )}
           >
             {book.title}
