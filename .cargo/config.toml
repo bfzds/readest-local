@@ -1,0 +1,8 @@
+# rustc 对 windows-gnu 目标的 link-self-contained 默认是自动判定：PATH 里
+# 找得到任何 x86_64-w64-mingw32-gcc 就认为系统 C 工具链完整、关闭 Rust 自带
+# 的 crt/库。本机 ~/.cargo/bin 里有一个缺配套库的单文件 MinGW-Builds gcc
+# （rustc 自身能启动它，但它的 crt2.o、libmsvcrt 等不在），自动判定因此走
+# 上了失败的路径（报 crt2.o / -lkernel32 找不到）。Rust 工具链自带的
+# self-contained 目录是完整的，强制启用即可，不影响 Linux/Android 目标。
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=y"]
