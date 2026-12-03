@@ -21,6 +21,8 @@ import { md5Fingerprint } from '@/utils/md5';
 import BookItem from './BookItem';
 import GroupItem from './GroupItem';
 import BookContextMenuPopup, { type BookContextMenuItem } from './BookContextMenuPopup';
+import ModalPortal from '@/components/ModalPortal';
+import Alert from '@/components/Alert';
 import { useOpenBook } from '../hooks/useOpenBook';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 import { MdDelete } from 'react-icons/md';
@@ -107,8 +109,7 @@ interface BookshelfItemProps {
   /** 分组改名（右键菜单入口），由 Bookshelf 落库并处理持久空组/导航。 */
   handleGroupRename?: (oldName: string, newName: string) => void | Promise<void>;
   showTimeRemaining: boolean;
-  // Two-step group delete: first click arms the button (it turns red), the
-  // second click commits the deletion.
+  // Invoked only after the user confirms the group deletion.
   onDeleteGroupCommit?: (group: BooksGroup) => void;
 }
 
@@ -436,25 +437,38 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       {'books' in item && onDeleteGroupCommit && (
         <button
           type='button'
-          aria-label={deleteArmed ? _('Confirm delete') : _('Delete Group')}
-          title={deleteArmed ? _('Confirm delete') : _('Delete Group')}
-          onMouseLeave={() => setDeleteArmed(false)}
-          onPointerLeave={() => setDeleteArmed(false)}
+          aria-label={_('Delete Group')}
+          title={_('Delete Group')}
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            if (deleteArmed) onDeleteGroupCommit(item);
-            else setDeleteArmed(true);
+            setDeleteArmed(true);
           }}
           className={clsx(
-            'absolute bottom-1 right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full shadow transition-colors',
-            deleteArmed
-              ? 'bg-error text-white'
-              : 'bg-base-100/90 text-base-content/70 hover:text-error opacity-0 transition-opacity group-hover:opacity-100 hover:!opacity-100',
+            'absolute bottom-1 right-1 z-10 flex h-9 w-9 items-center justify-center rounded-full shadow',
+            'bg-base-100/90 text-base-content/70 hover:text-error',
+            '[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:h-6 [@media(hover:hover)]:w-6 [@media(hover:hover)]:opacity-0',
+            'group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:!pointer-events-auto focus-visible:!opacity-100',
           )}
         >
           <MdDelete size={14} />
         </button>
+      )}
+      {deleteArmed && 'books' in item && onDeleteGroupCommit && (
+        <ModalPortal>
+          <Alert
+            title={_('Delete Group')}
+            message={_('Delete “{{group}}” and the books in it and its subfolders?', {
+              group: item.name,
+            })}
+            confirmLabel={_('Confirm delete')}
+            onCancel={() => setDeleteArmed(false)}
+            onConfirm={() => {
+              setDeleteArmed(false);
+              onDeleteGroupCommit(item);
+            }}
+          />
+        </ModalPortal>
       )}
       {inAppMenuPosition && (
         <BookContextMenuPopup

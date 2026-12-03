@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 /**
  * Layered Escape handling for the reader's stacked surfaces (note editor >
@@ -66,10 +66,11 @@ if (typeof window !== 'undefined') {
 
 /** Register a layer's Escape handler for as long as `enabled` holds. */
 export const useEscapeHandler = (id: string, handler: EscapeHandler, enabled = true) => {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
   useEffect(() => {
     if (!enabled) return;
-    pushEscapeHandler(id, handler);
+    pushEscapeHandler(id, () => handlerRef.current());
     return () => popEscapeHandler(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, enabled]);
 };

@@ -5,7 +5,7 @@ import { NativeTouchEventType } from '@/types/system';
 
 declare global {
   interface Window {
-    onNativeKeyDown?: (keyName: string, keyCode?: number) => void;
+    onNativeKeyDown?: (keyName: string, keyCode?: number) => boolean | Promise<void>;
     onNativeTouch?: (event: NativeTouchEventType) => void;
   }
 }
@@ -38,6 +38,7 @@ type DeviceControlState = {
   acquirePageTurnerKeyInterception: () => void;
   releasePageTurnerKeyInterception: () => void;
   setKeyLearnMode: (enabled: boolean) => void;
+  keyLearnMode: boolean;
   ensureKeyForwarding: () => void;
   listenToNativeTouchEvents: () => void;
 };
@@ -113,7 +114,9 @@ export const useDeviceControlStore = create<DeviceControlState>((set, get) => ({
 
   // Learn mode is a stateless UI toggle (used while capturing a binding),
   // not reference-counted like the acquire/release interception actions.
+  keyLearnMode: false,
   setKeyLearnMode: (enabled: boolean) => {
+    set({ keyLearnMode: enabled });
     window.onNativeKeyDown = handleNativeKeyDown;
     interceptKeys({ learnMode: enabled });
   },

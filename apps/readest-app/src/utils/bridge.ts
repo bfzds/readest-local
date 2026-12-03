@@ -110,6 +110,7 @@ interface SelectDirectoryResponse {
   cancelled?: boolean;
   uri?: string;
   path?: string;
+  name?: string;
   error?: string;
 }
 
@@ -286,6 +287,13 @@ export async function getExternalSDCardPath(): Promise<GetExternalSDCardPathResp
 export async function selectDirectory(): Promise<SelectDirectoryResponse> {
   const result = await invoke<SelectDirectoryResponse>('plugin:native-bridge|select_directory');
   return result;
+}
+
+export function listDocumentTree(uri: string, extensions: string[]) {
+  return invoke<{ path: string; uri: string; size: number | null }[]>(
+    'plugin:native-bridge|list_document_tree',
+    { payload: { uri, extensions } },
+  );
 }
 
 // Android only. Opens the system document picker fire-and-forget; the picked

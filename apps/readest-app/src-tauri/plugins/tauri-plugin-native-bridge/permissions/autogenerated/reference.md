@@ -33,6 +33,7 @@ Default permissions for the plugin
 - `allow-get-lookup-dictionary`
 - `allow-clear-lookup-dictionary`
 - `allow-select-directory`
+- `allow-list-document-tree`
 - `allow-show-file-picker`
 - `allow-get-storefront-region-code`
 - `allow-request-manage-storage-permission`
@@ -894,6 +895,32 @@ Enables the is_sync_keychain_available command without any pre-configured scope.
 <td>
 
 Denies the is_sync_keychain_available command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:allow-list-document-tree`
+
+</td>
+<td>
+
+Enables the list_document_tree command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:deny-list-document-tree`
+
+</td>
+<td>
+
+Denies the list_document_tree command without any pre-configured scope.
 
 </td>
 </tr>

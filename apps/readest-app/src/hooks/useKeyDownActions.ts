@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useRef } from 'react';
+import { useAndroidBack } from './useAndroidBack';
 
 interface UseKeyDownOptions {
   onCancel?: () => void;
@@ -21,29 +22,22 @@ export const useKeyDownActions = ({
   const onConfirmRef = useRef(onConfirm);
   onCancelRef.current = onCancel;
   onConfirmRef.current = onConfirm;
+  useAndroidBack(onCancel, enabled);
 
   useEffect(() => {
     if (!enabled) return;
 
-    const handleKeyDown = (event: KeyboardEvent | CustomEvent) => {
-      if (event instanceof CustomEvent) {
-        if (event.detail.keyName === 'Back') {
-          onCancelRef.current?.();
-          return true;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCancelRef.current?.();
+      } else if (event.key === 'Enter') {
+        // When a button has focus the browser turns Enter into a click on
+        // that button; calling onConfirm here as well would run it twice.
+        if ((event.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+          onConfirmRef.current?.();
         }
-      } else {
-        if (event.key === 'Escape') {
-          onCancelRef.current?.();
-        } else if (event.key === 'Enter') {
-          // When a button has focus the browser turns Enter into a click on
-          // that button; calling onConfirm here as well would run it twice.
-          if ((event.target as HTMLElement | null)?.tagName !== 'BUTTON') {
-            onConfirmRef.current?.();
-          }
-        }
-        event.stopPropagation();
       }
-      return false;
+      event.stopPropagation();
     };
 
     // Capture the element so cleanup can detach from it even after the ref

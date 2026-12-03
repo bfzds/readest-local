@@ -55,6 +55,7 @@ import {
 import { eventDispatcher } from '@/utils/event';
 import {
   getFilename,
+  getDocumentTreeName,
   getFolderImportGroupName,
   isInHiddenDir,
   joinScannedPath,
@@ -89,8 +90,10 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useBackgroundTexture } from '@/hooks/useBackgroundTexture';
 import { getLibraryViewSettings, saveSysSettings } from '@/helpers/settings';
 import { useReadingWidget } from '@/hooks/useReadingWidget';
-import { useKeyDownActions } from '@/hooks/useKeyDownActions';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
+import { saveShelfScroll } from './utils/shelfScroll';
 import { SelectedFile, useFileSelector } from '@/hooks/useFileSelector';
+import { openTreeDocument, selectTreeDocuments } from './utils/documentTreeImport';
 import { SUPPORTED_BOOK_EXTS } from '@/services/constants';
 import {
   tauriHandleClose,
@@ -599,21 +602,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // scan (issue #5494).
   const autoImportGrantedFoldersRef = useRef<Set<string>>(new Set());
 
-  const getScrollKey = (group: string) => `library-scroll-${group || 'all'}`;
-
-  const saveScrollPosition = (group: string) => {
-    if (scrollRef.current) {
-      sessionStorage.setItem(getScrollKey(group), scrollRef.current.scrollTop.toString());
-    }
-  };
-
-  const restoreScrollPosition = useCallback((group: string) => {
-    const savedPosition = sessionStorage.getItem(getScrollKey(group));
-    if (savedPosition && scrollRef.current) {
-      scrollRef.current.scrollTop = parseInt(savedPosition, 10);
-    }
-  }, []);
-
   useTheme({ systemUIVisible: true, appThemeColor: 'base-200' });
   useUICSS();
 
@@ -736,7 +724,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       const currentGroup = params.get('group') || '';
 
       // Save current scroll position BEFORE navigation
-      saveScrollPosition(currentGroup);
+      saveShelfScroll(currentGroup, scrollRef.current);
 
       // Detect and set navigation direction. Compare folder depth (path
       // segment count): retreating to a shallower folder — including the top
@@ -823,8 +811,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   );
 
   const handleBackUpOneGroupLevel = () => {
-    if (currentGroupPath) {
-      const segments = currentGroupPath.split('/');
+    const group = searchParams?.get('group') || '';
+    if (!group) return;
+    const path = getGroupName(group);
+    if (path) {
+      const segments = path.split('/');
       const parentPath = segments.length > 1 ? segments.slice(0, -1).join('/') : undefined;
       const parentGroupId = parentPath ? getGroupId(parentPath) || '' : '';
       setIsSelectAll(false);
@@ -837,13 +828,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // 虚拟分组（作者/系列/标签/主题）内后退：回到进入时的来源 —— `from` 参数记录
     // 来源 group（文件夹 id 或空 = 顶层）。没有它，文件夹内打开的作者分组会退回
     // 全库顶层，丢失文件夹上下文（"导航栏消失、回不到上级目录"bug）。
-    const group = searchParams?.get('group') || '';
-    if (!group) return; // 顶层 — 没有更上级可退
-    if (getGroupName(group)) return; // 文件夹分组恒有 currentGroupPath，已在上方处理
     setIsSelectAll(false);
     setIsSelectNone(false);
     const params = new URLSearchParams(window.location.search);
     const fromGroup = params.get('from');
+    saveShelfScroll(group, scrollRef.current);
     params.set('group', fromGroup ?? '');
     params.delete('from');
     // 来源视图用自己 per-group 记忆（groupByByGroup[来源]）解析分组维度，所以这里
@@ -855,10 +844,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     document.documentElement.setAttribute('data-nav-direction', 'back');
     navigateToLibrary(router, params.toString());
   };
-
-  const handleBackUpOneGroupLevelRef = useRef(handleBackUpOneGroupLevel);
-  handleBackUpOneGroupLevelRef.current = handleBackUpOneGroupLevel;
-  const triggerBackUpOneGroupLevel = useCallback(() => handleBackUpOneGroupLevelRef.current(), []);
 
   // Mouse side-button navigation (see useMouseNavigation). The library maps
   // back/forward to moving up/down one group level; the forward stack
@@ -892,7 +877,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     setIsSelectNone(false);
     // 直接恢复记住的 group 与虚拟维度（走 handleLibraryNavigation 会从当前顶层
     // 重新推导维度而丢失它）。同时维持滚动位置与导航方向的簿记。
-    saveScrollPosition(searchParams?.get('group') || '');
+    saveShelfScroll(searchParams?.get('group') || '', scrollRef.current);
     document.documentElement.setAttribute('data-nav-direction', 'forward');
     const params = new URLSearchParams(window.location.search);
     params.set('group', target.group);
@@ -916,11 +901,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       eventDispatcher.off('library-nav-forward', onForward);
     };
   }, []);
-
-  useKeyDownActions({
-    onCancel: triggerBackUpOneGroupLevel,
-    enabled: false,
-  });
 
   useEffect(() => {
     if (settings.alwaysOnTop) {
@@ -1352,11 +1332,6 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     setLibrarySearchConfig(config);
   }, [searchParams]);
 
-  useEffect(() => {
-    const group = searchParams?.get('group') || '';
-    restoreScrollPosition(group);
-  }, [searchParams, restoreScrollPosition]);
-
   // Track the current virtual group for the navigation header.
   useEffect(() => {
     const groupId = searchParams?.get('group') || '';
@@ -1565,7 +1540,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       useSettingsStore.getState().settings.localBooksDir || null;
 
     const processFile = async (selectedFile: SelectedFile): Promise<Book | null> => {
-      const file = selectedFile.file || selectedFile.path;
+      let file = selectedFile.file || selectedFile.documentEntry?.uri || selectedFile.path;
       if (!file) return null;
       if (!appService) return null;
       // `groupId` 三态（undefined=由 basePath 推导分组；''=根目录；字符串=指定分组）
@@ -1573,6 +1548,19 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       let resolvedGroupId = groupId;
       let resolvedGroupName = groupId !== undefined ? getGroupName(groupId) : undefined;
       try {
+        if (selectedFile.documentEntry) {
+          const entry = selectedFile.documentEntry;
+          const document = await openTreeDocument(appService, entry, selectedFile.name);
+          if (!document) {
+            filteredByActualSize++;
+            return null;
+          }
+          file = document;
+          if (resolvedGroupId === undefined) {
+            resolvedGroupName = entry.groupName;
+            resolvedGroupId = getGroupId(entry.groupName);
+          }
+        }
         const { path, basePath } = selectedFile;
         // 分组规则跟设置一起从 store 现取：`runFolderImport` 可能刚把这个文件夹
         // 的规则写进设置，而组件闭包里的 `settings` 还是上一轮渲染的快照。
@@ -1716,7 +1704,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       } catch (error) {
         const filename = typeof file === 'string' ? file : file.name;
         if (typeof file === 'string') failedPaths.push(file);
-        const baseFilename = getFilename(filename);
+        const baseFilename = selectedFile.name || getFilename(filename);
         // TXT 目录完全识别失败（内置规则一行未命中）且源是 File 时，改走引导
         // 而非直接报错：用户勾选标题行 → 生成临时规则 → 带新规则重切该文件
         // （见 TxtChapterGuideDialog）。
@@ -1766,11 +1754,15 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // book never shares a window with others while small books still batch up.
     const MAX_CONCURRENT_FILES = 4;
     const MAX_INFLIGHT_BYTES = 256 * 1024 * 1024;
+    let filteredByActualSize = 0;
     const sizedFiles = await Promise.all(
       files.map(async (selectedFile) => {
         let size = 0;
         if (selectedFile.file) {
           size = selectedFile.file.size;
+        } else if (selectedFile.documentEntry) {
+          const reported = selectedFile.documentEntry.size;
+          size = reported < 0 ? MAX_INFLIGHT_BYTES : reported;
         } else if (selectedFile.path && appService) {
           try {
             size = (await appService.stats(selectedFile.path, 'None')).size ?? 0;
@@ -1871,6 +1863,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       }
     }
 
+    if (!options.silent && filteredByActualSize > 0 && filteredByActualSize === files.length) {
+      eventDispatcher.dispatch('toast', {
+        type: 'info',
+        message: _('No matching books found in the selected folder.'),
+      });
+    }
     if (!options.silent && failedImports.length > 1) {
       setFailedImportsModal(failedImports);
     } else if (!options.silent && failedImports.length === 1) {
@@ -2857,9 +2855,10 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // folder turns in-place mode off again (#5680) — callers that
     // bypass the dialog must pass the folder's actual registration
     // state, not a blanket `false` (see the URL/drag-drop replay path).
-    if (result.readInPlace) {
+    const treeName = getDocumentTreeName(result.directory);
+    if (!treeName && result.readInPlace) {
       await registerExternalLibraryFolder(result.directory);
-    } else {
+    } else if (!treeName) {
       await unregisterExternalLibraryFolder(result.directory);
     }
     // Opt this folder into (or out of) auto-import per the dialog's per-folder
@@ -2874,7 +2873,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // folder it is written for — unticking the box means the user asked to stop
     // watching *this* folder, not that some other folder was last imported with
     // the box unticked.
-    if (manageWatching) {
+    if (manageWatching && !treeName) {
       // 规则里的格式/体积要在"用户确实改过"时才回写：老监控目录（规则表无条目）
       // 解析出来的是完整支持列表，而对话框只会整组勾选、没有 md 的位置，未改动
       // 也回写就等于把该目录的扫描范围悄悄收窄。见 shouldRecordWatchedFilters。
@@ -2913,7 +2912,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // re-picking. Without this, `RemoteFile` reads through the asset
     // protocol later in `importBook` would fail with
     // "asset protocol not configured to allow the path".
-    await appService.allowPathsInScopes?.([result.directory], true);
+    if (!treeName) await appService.allowPathsInScopes?.([result.directory], true);
     const exts = result.extensions.map((e) => e.toLowerCase());
     const minSizeBytes = Math.max(0, Math.floor(result.minSizeKB)) * 1024;
     let files;
@@ -2949,7 +2948,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       if (isInHiddenDir(file.path)) return false;
       const ext = file.path.split('.').pop()?.toLowerCase() || '';
       if (!exts.includes(ext)) return false;
-      if (minSizeBytes > 0 && file.size < minSizeBytes) return false;
+      if (minSizeBytes > 0 && file.size < minSizeBytes && !(file.uri && file.size < 0))
+        return false;
       return true;
     });
     const entries = filtered.map((file) => ({
@@ -2958,7 +2958,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     }));
     // Same mapping the auto-import scan uses, so a folder's later scans group
     // newly-found books exactly like this import does.
-    const toImportFiles = toWatchedFolderImports(result.directory, entries, result.folderMode);
+    const toImportFiles: SelectedFile[] = treeName
+      ? selectTreeDocuments(treeName, filtered, result.folderMode, minSizeBytes)
+      : toWatchedFolderImports(result.directory, entries, result.folderMode);
     if (toImportFiles.length === 0) {
       eventDispatcher.dispatch('toast', {
         type: 'info',
@@ -2979,7 +2981,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     // not watched (nothing was persisted in that case). A non-dialog call has
     // no such promise, so it groups by the folder's own rule instead.
     void importBooks(toImportFiles, targetGroupId, {
-      rememberSourcePath: true,
+      rememberSourcePath: !treeName,
       ...(manageWatching
         ? {
             folderRule: {
@@ -2998,9 +3000,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     setIsSelectNone(false);
   };
 
-  const updateLibrarySearchUrl = (target: LibrarySearchTarget, config: LibrarySearchConfig) => {
+  const updateLibrarySearchUrl = (
+    target: LibrarySearchTarget,
+    config: LibrarySearchConfig,
+    query = pendingLibrarySearchQueryRef.current ?? librarySearchQuery,
+  ) => {
     const params = new URLSearchParams(window.location.search);
-    const query = pendingLibrarySearchQueryRef.current ?? librarySearchQuery;
     if (query) params.set('q', query);
     else params.delete('q');
     if (target === 'text') params.set('search', 'text');
@@ -3052,8 +3057,22 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     const urlQuery = new URLSearchParams(window.location.search).get('q') ?? '';
     pendingLibrarySearchQueryRef.current = query === urlQuery ? null : query;
     setLibrarySearchQuery(query);
-    updateLibrarySearchUrl(librarySearchTargetRef.current, librarySearchConfigRef.current);
+    updateLibrarySearchUrl(librarySearchTargetRef.current, librarySearchConfigRef.current, query);
   };
+
+  useAndroidBack(
+    () => {
+      if (isSelectMode) handleSetSelectMode(false);
+      else if (librarySearchQuery) handleSearchQueryApply('');
+      else if (librarySearchTarget === 'text') handleSearchTargetChange('books');
+      else handleBackUpOneGroupLevel();
+    },
+    isSelectMode ||
+      !!librarySearchQuery ||
+      librarySearchTarget === 'text' ||
+      !!searchParams?.get('group'),
+    true,
+  );
 
   const handleSearchQueryChange = (query: string) => {
     const urlQuery = new URLSearchParams(window.location.search).get('q') ?? '';

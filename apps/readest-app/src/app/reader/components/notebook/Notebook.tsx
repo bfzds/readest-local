@@ -93,7 +93,7 @@ const Notebook: React.FC = ({}) => {
   useEscapeHandler(
     'notebook',
     (): boolean => {
-      if (!isNotebookVisible) return false;
+      if (!isNotebookVisible || isNotebookPinned) return false;
       handleHideNotebook();
       return true;
     },

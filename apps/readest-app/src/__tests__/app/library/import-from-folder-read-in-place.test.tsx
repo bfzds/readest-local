@@ -53,6 +53,21 @@ const getReadInPlaceCheckbox = (): HTMLInputElement =>
 afterEach(cleanup);
 
 describe('Import-from-Folder dialog: read-in-place toggle (#5680)', () => {
+  it('shows the SAF folder label and copies even if stored preferences requested watching and in-place access', () => {
+    const directory = 'content://provider/tree/89#My%20Shelf';
+    const { props } = setup({
+      initialDirectory: directory,
+      initialAutoImport: true,
+      initialReadInPlace: true,
+    });
+    expect(screen.getByText('My Shelf')).toBeDefined();
+    expect(screen.queryByText('Read books in place')).toBeNull();
+    expect(screen.queryByText('Watch this folder for new books')).toBeNull();
+    fireEvent.click(screen.getByText('OK'));
+    expect(props.onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ directory, readInPlace: false, autoImport: false }),
+    );
+  });
   it('shows the toggle ON but editable for a registered external folder', () => {
     setup();
 

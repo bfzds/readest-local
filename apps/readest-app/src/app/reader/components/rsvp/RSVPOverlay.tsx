@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import clsx from 'clsx';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { Insets } from '@/types/misc';
 import { RsvpState, RSVPController } from '@/services/rsvp';
 import { containsCJK, isRTLText } from '@/services/rsvp/utils';
@@ -666,6 +667,20 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
     controller.pause();
     onChapterSelect(href);
   };
+
+  useAndroidBack(
+    () => {
+      if (showChapterDropdown) setShowChapterDropdown(false);
+      else if (showWpmDropdown) setShowWpmDropdown(false);
+      else if (showRateDropdown) setShowRateDropdown(false);
+      else if (showSettings) setShowSettings(false);
+      else if (lookup) {
+        setLookup(null);
+        window.getSelection()?.removeAllRanges();
+      } else onClose();
+    },
+    state.active && !dict && !isSettingsDialogOpen,
+  );
 
   if (!state.active) return null;
 

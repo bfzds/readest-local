@@ -5,6 +5,7 @@ import 'overlayscrollbars/overlayscrollbars.css';
 import { MdArrowBackIosNew, MdArrowForwardIos, MdClose } from 'react-icons/md';
 import { useEnv } from '@/context/EnvContext';
 import { useDrag } from '@/hooks/useDrag';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { useThemeStore } from '@/store/themeStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
@@ -65,39 +66,32 @@ const Dialog: React.FC<DialogProps> = ({
   // BookDetailModal branch on current state inside their close handler).
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useAndroidBack(onClose, isOpen);
   const iconSize22 = useResponsiveSize(22);
   const isMobile = window.innerWidth < 640 || window.innerHeight < 640;
 
-  const handleKeyDown = (event: KeyboardEvent | CustomEvent) => {
-    if (event instanceof CustomEvent) {
-      if (event.detail.keyName === 'Back') {
-        onCloseRef.current();
-        return true;
-      }
-    } else {
-      if (event.key === 'Escape') {
-        onCloseRef.current();
-      } else if (event.key === 'Tab' && dialogRef.current) {
-        // 焦点陷阱：Tab/Shift+Tab 在对话框可聚焦元素间循环，不逃逸到背景页。
-        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
-            'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusables.length > 0) {
-          const first = focusables[0]!;
-          const last = focusables[focusables.length - 1]!;
-          if (event.shiftKey && document.activeElement === first) {
-            last.focus();
-            event.preventDefault();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            first.focus();
-            event.preventDefault();
-          }
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      onCloseRef.current();
+    } else if (event.key === 'Tab' && dialogRef.current) {
+      // 焦点陷阱：Tab/Shift+Tab 在对话框可聚焦元素间循环，不逃逸到背景页。
+      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+          'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length > 0) {
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (event.shiftKey && document.activeElement === first) {
+          last.focus();
+          event.preventDefault();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          first.focus();
+          event.preventDefault();
         }
       }
-      event.stopPropagation();
     }
-    return false;
+    event.stopPropagation();
   };
 
   useEffect(() => {

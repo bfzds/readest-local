@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.view.View
 import android.view.KeyEvent
 import android.view.WindowInsets
@@ -69,6 +70,12 @@ class AuthRequestArgs {
 class CopyURIRequestArgs {
     var uri: String? = null
     var dst: String? = null
+}
+
+@InvokeArg
+class DocumentTreeRequestArgs {
+    lateinit var uri: String
+    var extensions: Array<String> = emptyArray()
 }
 
 @InvokeArg
@@ -486,19 +493,16 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 try {
                     val uri = Uri.parse(args.uri ?: "")
                     val dst = File(args.dst ?: "")
-                    val inputStream = activity.contentResolver.openInputStream(uri)
-
-                    if (inputStream != null) {
-                        dst.outputStream().use { output ->
-                            inputStream.use { input ->
-                                input.copyTo(output)
-                            }
-                        }
-                        r.put("success", true)
-                    } else {
-                        r.put("success", false)
-                        r.put("error", "Failed to open input stream from URI")
+                    val temporary = File.createTempFile(".readest-", ".part", dst.parentFile)
+                    try {
+                        val stream = activity.contentResolver.openInputStream(uri)
+                            ?: throw IOException("Cannot open document")
+                        stream.use { input -> temporary.outputStream().use { input.copyTo(it) } }
+                        android.system.Os.rename(temporary.path, dst.path)
+                    } finally {
+                        temporary.delete()
                     }
+                    r.put("success", true)
                 } catch (e: Exception) {
                     r.put("success", false)
                     r.put("error", e.message)
@@ -796,16 +800,18 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     @Command
     fun intercept_keys(invoke: Invoke) {
         val args = invoke.parseArgs(InterceptKeysRequestArgs::class.java)
-        if (activity is KeyDownInterceptor) {
-            val interceptor = activity as KeyDownInterceptor
-            args.backKey?.let { interceptor.interceptBackKey(it) }
-            args.volumeKeys?.let { interceptor.interceptVolumeKeys(it) }
-            args.pageTurnerKeys?.let { interceptor.interceptPageTurnerKeys(it) }
-            args.learnMode?.let { interceptor.setKeyLearnMode(it) }
-        } else {
-            Log.e("NativeBridgePlugin", "Activity does not implement KeyDownInterceptor")
+        activity.runOnUiThread {
+            if (activity is KeyDownInterceptor) {
+                val interceptor = activity as KeyDownInterceptor
+                args.backKey?.let { interceptor.interceptBackKey(it) }
+                args.volumeKeys?.let { interceptor.interceptVolumeKeys(it) }
+                args.pageTurnerKeys?.let { interceptor.interceptPageTurnerKeys(it) }
+                args.learnMode?.let { interceptor.setKeyLearnMode(it) }
+            } else {
+                Log.e("NativeBridgePlugin", "Activity does not implement KeyDownInterceptor")
+            }
+            invoke.resolve()
         }
-        invoke.resolve()
     }
 
     // Suppress a piece of the OS selection UI. target "menu" (#5427): gate for
@@ -1224,6 +1230,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
     @Command
     fun select_directory(invoke: Invoke) {
+        if (pendingFolderPickerInvoke != null) {
+            invoke.reject("Folder picker already open")
+            return
+        }
         pendingFolderPickerInvoke = invoke
 
         try {
@@ -1244,8 +1254,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         if (requestCode == FOLDER_PICKER_REQUEST_CODE) {
             val invoke = pendingFolderPickerInvoke
             if (invoke != null) {
-                handleDirectorySelected(data?.data, invoke)
                 pendingFolderPickerInvoke = null
+                handleDirectorySelected(if (resultCode == Activity.RESULT_OK) data else null, invoke)
             }
         } else if (requestCode == FILE_PICKER_REQUEST_CODE) {
             if (resultCode == Activity.RESULT_OK && data != null) {
@@ -1254,7 +1264,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
     }
 
-    private fun handleDirectorySelected(uri: Uri?, invoke: Invoke) {
+    private fun handleDirectorySelected(data: Intent?, invoke: Invoke) {
+        val uri = data?.data
         val result = JSObject()
         if (uri == null) {
             result.put("cancelled", true)
@@ -1262,16 +1273,20 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             result.put("path", null)
         } else {
             try {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                          Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                activity.contentResolver.takePersistableUriPermission(uri, flags)
+                val resolver = activity.contentResolver
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                resolver.takePersistableUriPermission(uri, flags)
                 result.put("cancelled", false)
                 result.put("uri", uri.toString())
                 result.put("path", extractPathFromUri(uri))
+                val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+                resolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) result.put("name", it.getString(0))
+                }
             } catch (e: SecurityException) {
                 result.put("cancelled", true)
                 result.put("uri", uri.toString())
-                result.put("path", extractPathFromUri(uri))
+                result.put("path", null)
                 result.put("error", "Permission error: ${e.message}")
             } catch (e: Exception) {
                 result.put("cancelled", true)
@@ -1282,30 +1297,70 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
 
         invoke.resolve(result)
-        pendingInvoke = null
     }
 
     private fun extractPathFromUri(uri: Uri): String? {
-        val path = uri.path ?: return null
-        return try {
-            when {
-                DocumentsContract.isTreeUri(uri) -> {
-                    val treeDocId = DocumentsContract.getTreeDocumentId(uri)
-                    val split = treeDocId.split(":")
-                    if (split[0].equals("primary", ignoreCase = true)) {
-                        if (split.size > 1) {
-                            Environment.getExternalStorageDirectory().path + "/" + split[1]
-                        } else {
-                            Environment.getExternalStorageDirectory().path
-                        }
-                    } else {
-                        "/storage/${split[0]}/" + (if (split.size > 1) split[1] else "")
+        if (uri.authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(uri)) return null
+        // Scoped storage may show an empty physical directory even when SAF lists books.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) return null
+        val id = DocumentsContract.getTreeDocumentId(uri)
+        val volume = id.substringBefore(':')
+        val root = if (volume.equals("primary", true)) Environment.getExternalStorageDirectory()
+            else File("/storage", volume)
+        return File(root, id.substringAfter(':', "")).takeIf { it.isDirectory && it.canRead() && it.canExecute() }?.path
+    }
+
+    @Command
+    fun list_document_tree(invoke: Invoke) {
+        val args = invoke.parseArgs(DocumentTreeRequestArgs::class.java)
+        pluginScope.launch {
+            try {
+                val files = withContext(Dispatchers.IO) {
+                    val tree = Uri.parse(args.uri)
+                    val resolver = activity.contentResolver
+                    require(DocumentsContract.isTreeUri(tree) &&
+                        resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }) {
+                        "Select the folder again to grant read access"
                     }
+                    val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+                    val extensions = args.extensions.map { it.lowercase() }.toSet()
+                    val seen = mutableSetOf<String>()
+                    val pending = ArrayDeque<Pair<String, String>>()
+                    pending.add(DocumentsContract.getTreeDocumentId(tree) to "")
+                    val files = JSArray()
+                    while (pending.isNotEmpty()) {
+                        ensureActive()
+                        val (parent, prefix) = pending.removeLast()
+                        if (!seen.add(parent)) continue
+                        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
+                        val cursor = resolver.query(children, columns, null, null, null)
+                            ?: throw IOException("Cannot read folder")
+                        cursor.use {
+                            while (it.moveToNext()) {
+                                val id = it.getString(0) ?: continue
+                                val name = it.getString(1) ?: continue
+                                if (name == "." || name == ".." || '/' in name || '\\' in name || name.isEmpty()) continue
+                                val path = "$prefix$name"
+                                if (it.getString(2) == Document.MIME_TYPE_DIR) {
+                                    if (!name.startsWith(".")) pending.add(id to "$path/")
+                                } else if (extensions.isEmpty() || name.substringAfterLast('.', "").lowercase() in extensions) {
+                                    files.put(JSObject().apply {
+                                        put("path", path)
+                                        put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString())
+                                        if (!it.isNull(3) && it.getLong(3) >= 0) put("size", it.getLong(3))
+                                    })
+                                }
+                            }
+                            if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                                it.extras.containsKey(DocumentsContract.EXTRA_ERROR)) throw IOException("Folder provider is not ready")
+                        }
+                    }
+                    files
                 }
-                else -> null
+                invoke.resolve(JSObject().apply { put("files", files) })
+            } catch (e: Exception) {
+                invoke.reject("Cannot read folder: ${e.message}")
             }
-        } catch (e: Exception) {
-            path
         }
     }
 

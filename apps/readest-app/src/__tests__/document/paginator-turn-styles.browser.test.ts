@@ -1041,6 +1041,9 @@ describe('Page turn styles (browser)', () => {
     document.startViewTransition = undefined;
     try {
       await setup(ltrBook, 'slide');
+      // Pin the transform path under test. Large layouts can otherwise use
+      // native scroll offsets for the same push animation.
+      paginator.setAttribute('gpu-composite', '');
       const container = paginator.shadowRoot!.getElementById('container')!;
       const before = paginator.containerPosition;
       const size = paginator.size;

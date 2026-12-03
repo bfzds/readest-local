@@ -6,7 +6,6 @@
     "test": "pnpm --filter readest-local test",
     "lint": "pnpm --filter readest-local lint",
     "tauri": "pnpm --filter readest-local tauri",
-    "dev-web": "pnpm --filter readest-local dev-web",
     "prepare": "node scripts/apply-foliate-reading-position.mjs && husky",
     "fmt:check": "pnpm --filter readest-local fmt:check",
     "clippy:check": "pnpm --filter readest-local clippy:check",

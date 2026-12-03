@@ -1,6 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { ViewSettings } from '@/types/book';
 import { Insets } from '@/types/misc';
@@ -157,6 +158,7 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
   const contentRef = useRef<HTMLDivElement>(null);
   const lastScrollTime = useRef(0);
   const onCloseRef = useRef(onClose);
+  useAndroidBack(onClose, isVisible);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -423,50 +425,31 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
     return clear;
   }, [ttsHighlight, focusIndex, paragraphs]);
 
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      const touchStartY = e.touches[0]?.clientY ?? 0;
-      const touchStartX = e.touches[0]?.clientX ?? 0;
-
-      const handleTouchMove = (moveEvent: TouchEvent) => {
-        const touchEndY = moveEvent.touches[0]?.clientY ?? 0;
-        const touchEndX = moveEvent.touches[0]?.clientX ?? 0;
-        const diffY = touchStartY - touchEndY;
-        const diffX = touchStartX - touchEndX;
-        const horizontalAction =
-          diffX > 0
-            ? getParagraphActionForZone('right', activePresentation ?? viewSettings)
-            : getParagraphActionForZone('left', activePresentation ?? viewSettings);
-
-        if (layoutContext.vertical && Math.abs(diffY) > Math.abs(diffX) && Math.abs(diffY) > 50) {
-          eventDispatcher.dispatch(diffY > 0 ? 'paragraph-next' : 'paragraph-prev', { bookKey });
-          document.removeEventListener('touchmove', handleTouchMove);
-          document.removeEventListener('touchend', handleTouchEnd);
-        } else if (
-          !layoutContext.vertical &&
-          Math.abs(diffX) > Math.abs(diffY) &&
-          Math.abs(diffX) > 50 &&
-          horizontalAction
-        ) {
-          eventDispatcher.dispatch(
-            horizontalAction === 'next' ? 'paragraph-next' : 'paragraph-prev',
-            { bookKey },
-          );
-          document.removeEventListener('touchmove', handleTouchMove);
-          document.removeEventListener('touchend', handleTouchEnd);
-        }
-      };
-
-      const handleTouchEnd = () => {
-        document.removeEventListener('touchmove', handleTouchMove);
-        document.removeEventListener('touchend', handleTouchEnd);
-      };
-
-      document.addEventListener('touchmove', handleTouchMove);
-      document.addEventListener('touchend', handleTouchEnd);
-    },
-    [activePresentation, bookKey, layoutContext.vertical, viewSettings],
-  );
+  const touchStart = useRef<React.Touch | null>(null);
+  const clearTouchStart = () => {
+    touchStart.current = null;
+  };
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = e.touches.length === 1 ? e.touches[0]! : null;
+  };
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const start = touchStart.current;
+    const touch = e.touches[0];
+    if (!start || !touch || e.touches.length !== 1 || touch.identifier !== start.identifier) return;
+    const dx = start.clientX - touch.clientX;
+    const dy = start.clientY - touch.clientY;
+    const delta = layoutContext.vertical ? dy : dx;
+    const cross = layoutContext.vertical ? dx : dy;
+    if (Math.abs(delta) <= 50 || Math.abs(delta) <= Math.abs(cross)) return;
+    const action = layoutContext.vertical
+      ? delta > 0
+        ? 'next'
+        : 'prev'
+      : getParagraphActionForZone(delta > 0 ? 'right' : 'left', activePresentation ?? viewSettings);
+    if (!action) return;
+    clearTouchStart();
+    eventDispatcher.dispatch(action === 'next' ? 'paragraph-next' : 'paragraph-prev', { bookKey });
+  };
 
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
@@ -562,6 +545,9 @@ const ParagraphOverlay: React.FC<ParagraphOverlayProps> = ({
       }}
       onClick={handleBackdropClick}
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={clearTouchStart}
+      onTouchCancel={clearTouchStart}
       onKeyDown={handleKeyDown}
     >
       {/* TTS "following audio" indicator, pinned top-center. Anchored below the

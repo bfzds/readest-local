@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useThemeStore } from '@/store/themeStore';
 import { useEnv } from '@/context/EnvContext';
@@ -153,6 +154,7 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
     setIsOpen(false);
     setQuery('');
   }, []);
+  useAndroidBack(close, isOpen);
 
   const toggle = useCallback(() => {
     if (isOpen) {

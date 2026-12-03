@@ -34,11 +34,13 @@ class EventDispatcher {
     }
   }
 
-  onSync(event: string, callback: (event: CustomEvent) => boolean): void {
+  onSync(event: string, callback: (event: CustomEvent) => boolean, fallback = false): void {
     if (!this.syncListeners.has(event)) {
       this.syncListeners.set(event, []);
     }
-    this.syncListeners.get(event)!.push(callback);
+    const listeners = this.syncListeners.get(event)!;
+    if (fallback) listeners.unshift(callback);
+    else listeners.push(callback);
   }
 
   offSync(event: string, callback: (event: CustomEvent) => boolean): void {

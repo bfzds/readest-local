@@ -28,6 +28,7 @@ export type ResolvedPath = {
 export type FileItem = {
   path: string;
   size: number;
+  uri?: string;
 };
 
 export type FileInfo = {
@@ -125,7 +126,7 @@ export interface AppService {
   init(): Promise<void>;
   /** Probe the configured library root. Resolves false instead of throwing. */
   isRootDirUsable(): Promise<boolean>;
-  openFile(path: string, base: BaseDir): Promise<File>;
+  openFile(path: string, base: BaseDir, filename?: string): Promise<File>;
   copyFile(srcPath: string, srcBase: BaseDir, dstPath: string, dstBase: BaseDir): Promise<void>;
   readFile(path: string, base: BaseDir, mode: 'text' | 'binary'): Promise<string | ArrayBuffer>;
   writeFile(path: string, base: BaseDir, content: string | ArrayBuffer | File): Promise<void>;

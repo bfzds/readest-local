@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { MdFolderOpen } from 'react-icons/md';
 
 import { useTranslation } from '@/hooks/useTranslation';
+import { getDocumentTreeName } from '@/utils/path';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 import type { WatchedFolderMode, WatchedFolderRule } from '@/types/settings';
 import Dialog from '@/components/Dialog';
@@ -268,18 +269,14 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
   const [picking, setPicking] = useState(false);
 
   const isRegisteredRoot = !!directory && (isRegisteredExternalRoot?.(directory) ?? false);
-  const readInPlace = readInPlaceChoice ?? (isRegisteredRoot || initialReadInPlace);
+  const treeName = getDocumentTreeName(directory);
+  const readInPlace = !treeName && (readInPlaceChoice ?? (isRegisteredRoot || initialReadInPlace));
   // No longer derived from `readInPlace`: watching a folder without
   // reading it in place is exactly the case this decoupling is about — the
   // books get copied into the library and the dialog says so under the box.
-  const effectiveAutoImport = autoImport;
+  const effectiveAutoImport = !treeName && autoImport;
 
-  // Enter to confirm, Escape / Android Back to cancel. We must wire
-  // `onCancel` even though <Dialog> also listens for Back, because
-  // `useKeyDownActions` registers its own `native-key-down` listener that
-  // returns `true` (consuming the event) on every Back keypress — if we
-  // leave `onCancel` undefined the handler swallows Back without doing
-  // anything, and the Dialog's own listener never gets a chance to run.
+  // Leave the system folder picker in control until it returns.
   useKeyDownActions({
     onConfirm: () => {
       // Block the Enter shortcut while a folder pick is in flight so
@@ -398,12 +395,12 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
               'focus-visible:ring-primary/40 focus-visible:outline-none focus-visible:ring-2',
               picking && 'opacity-60',
             )}
-            title={directory || _('Choose a folder')}
+            title={treeName || directory || _('Choose a folder')}
             aria-label={_('Choose a folder')}
           >
             <MdFolderOpen className='text-base-content/70 h-5 w-5 flex-shrink-0' />
             <span className={clsx('min-w-0 flex-1 truncate', !directory && 'text-base-content/50')}>
-              {directory || _('Choose a folder')}
+              {treeName || directory || _('Choose a folder')}
             </span>
           </button>
         </div>
@@ -481,65 +478,71 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
             unregisters it on OK. See `runFolderImport` and
             `shouldImportInPlace` in ingestService for the downstream
             effects (cloud sync, symmetric local delete). */}
-        <div className='flex flex-col gap-1.5'>
-          <label
-            className={clsx(
-              'flex items-start gap-2 rounded-md px-1 py-1 text-sm',
-              'cursor-pointer hover:bg-base-200/50',
-            )}
-          >
-            <input
-              type='checkbox'
-              className='toggle mt-0.5'
-              checked={readInPlace}
-              onChange={(e) => setReadInPlaceChoice(e.target.checked)}
-            />
-            <span className='select-none'>
-              <span className='block'>{_('Read books in place')}</span>
-              <span className='text-base-content/60 block text-xs'>
-                {isRegisteredRoot
-                  ? _(
-                      'This folder is an external library. Uncheck to stop reading its books in place; future imports will copy books into the library.',
-                    )
-                  : _(
-                      'Read books from their original folders instead of copying them into the library. Saves disk space; cloud auto-upload still works if enabled.',
-                    )}
+        {treeName ? (
+          <p className='text-base-content/70 text-sm'>
+            {_('Books from this folder will be copied into your library.')}
+          </p>
+        ) : (
+          <div className='flex flex-col gap-1.5'>
+            <label
+              className={clsx(
+                'flex items-start gap-2 rounded-md px-1 py-1 text-sm',
+                'cursor-pointer hover:bg-base-200/50',
+              )}
+            >
+              <input
+                type='checkbox'
+                className='toggle mt-0.5'
+                checked={readInPlace}
+                onChange={(e) => setReadInPlaceChoice(e.target.checked)}
+              />
+              <span className='select-none'>
+                <span className='block'>{_('Read books in place')}</span>
+                <span className='text-base-content/60 block text-xs'>
+                  {isRegisteredRoot
+                    ? _(
+                        'This folder is an external library. Uncheck to stop reading its books in place; future imports will copy books into the library.',
+                      )
+                    : _(
+                        'Read books from their original folders instead of copying them into the library. Saves disk space; cloud auto-upload still works if enabled.',
+                      )}
+                </span>
               </span>
-            </span>
-          </label>
-          {/* Auto-import. Offered whether or not the folder is read in place:
+            </label>
+            {/* Auto-import. Offered whether or not the folder is read in place:
               watching is a standing arrangement about a folder on disk, and a
               watched folder that is not read in place simply has its books
               copied into the library — said out loud right below the box so
               nobody discovers it after the fact. */}
-          <label className='ms-6 flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-base-200/50'>
-            <input
-              type='checkbox'
-              className='toggle mt-0.5'
-              checked={autoImport}
-              onChange={(e) => setAutoImport(e.target.checked)}
-            />
-            <span className='select-none'>
-              <span className='block'>{_('Watch this folder for new books')}</span>
-              <span className='text-base-content/60 block text-xs'>
-                {readInPlace
-                  ? _(
-                      'When new books are added to this folder, import them automatically the next time Readest opens or returns to the foreground.',
-                    )
-                  : _(
-                      'When new books are added to this folder, import them automatically the next time Readest opens or returns to the foreground. The folder is scanned recursively.',
-                    )}
-              </span>
-              {!readInPlace && (
+            <label className='ms-6 flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 text-sm hover:bg-base-200/50'>
+              <input
+                type='checkbox'
+                className='toggle mt-0.5'
+                checked={autoImport}
+                onChange={(e) => setAutoImport(e.target.checked)}
+              />
+              <span className='select-none'>
+                <span className='block'>{_('Watch this folder for new books')}</span>
                 <span className='text-base-content/60 block text-xs'>
-                  {_(
-                    'Books are copied into the library, because "Read books in place" is off. Deleting a book from the library does not delete it from the folder.',
-                  )}
+                  {readInPlace
+                    ? _(
+                        'When new books are added to this folder, import them automatically the next time Readest opens or returns to the foreground.',
+                      )
+                    : _(
+                        'When new books are added to this folder, import them automatically the next time Readest opens or returns to the foreground. The folder is scanned recursively.',
+                      )}
                 </span>
-              )}
-            </span>
-          </label>
-        </div>
+                {!readInPlace && (
+                  <span className='text-base-content/60 block text-xs'>
+                    {_(
+                      'Books are copied into the library, because "Read books in place" is off. Deleting a book from the library does not delete it from the folder.',
+                    )}
+                  </span>
+                )}
+              </span>
+            </label>
+          </div>
+        )}
 
         {/* Folder-structure mode — three radios: mirror the subfolders as nested
             library groups (legacy), drop everything into the library, or keep

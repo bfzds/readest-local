@@ -1,12 +1,13 @@
 'use client';
 
-import { render, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, render, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import RSVPOverlay from '@/app/reader/components/rsvp/RSVPOverlay';
 import { DropdownProvider } from '@/context/DropdownContext';
 import type { RSVPController, RsvpState } from '@/services/rsvp';
 import type { Insets } from '@/types/misc';
+import { eventDispatcher } from '@/utils/event';
 
 beforeAll(() => {
   if (!Element.prototype.scrollIntoView) {
@@ -110,6 +111,7 @@ const renderOverlay = (
   gridInsets: Insets = { top: 0, bottom: 0, left: 0, right: 0 },
 ) => {
   const controller = buildController(state);
+  const onClose = vi.fn();
   const result = render(
     <DropdownProvider>
       <RSVPOverlay
@@ -118,13 +120,13 @@ const renderOverlay = (
         chapters={[]}
         currentChapterHref={null}
         fontFamily={fontFamily}
-        onClose={vi.fn()}
+        onClose={onClose}
         onChapterSelect={vi.fn()}
         onRequestNextPage={vi.fn()}
       />
     </DropdownProvider>,
   );
-  return { ...result, controller };
+  return { ...result, controller, onClose };
 };
 
 describe('RSVPOverlay — capture lifecycle', () => {
@@ -316,6 +318,29 @@ describe('RSVPOverlay — CJK reading options', () => {
   const openSettings = (container: HTMLElement) => {
     fireEvent.click(container.querySelector('[aria-label="Settings"]') as HTMLElement);
   };
+
+  test('Android Back closes the RSVP options before leaving the session', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_PLATFORM', 'tauri');
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke: vi.fn(async () => {}) });
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android');
+    try {
+      const { container, onClose } = renderOverlay(buildState());
+      openSettings(container);
+      act(() => {
+        eventDispatcher.dispatchSync('native-key-down', { keyName: 'Back' });
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => {
+        eventDispatcher.dispatchSync('native-key-down', { keyName: 'Back' });
+      });
+      expect(onClose).toHaveBeenCalledOnce();
+      cleanup();
+    } finally {
+      ua.mockRestore();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
 
   test('shows Character Mode and Highlight Word toggles for CJK sections', () => {
     const state = buildState({

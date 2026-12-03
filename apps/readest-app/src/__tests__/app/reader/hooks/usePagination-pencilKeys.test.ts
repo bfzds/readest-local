@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { HardwarePageTurnerSettings } from '@/types/settings';
+import { interceptKeys } from '@/utils/bridge';
 
 // Real deviceStore + eventDispatcher; only the native bridge boundary is
 // mocked so we can observe the interceptKeys calls (#5501 pencil gestures
@@ -18,6 +19,10 @@ vi.mock('@/utils/bridge', () => ({
   interceptKeys: vi.fn(),
   getScreenBrightness: vi.fn(),
   setScreenBrightness: vi.fn(),
+}));
+vi.mock('@/hooks/useAndroidBack', () => ({ isNativeAndroid: () => true }));
+vi.mock('@/services/tts/TTSSessionManager', () => ({
+  ttsSessionManager: { getPlaybackState: () => null },
 }));
 
 vi.mock('@/context/EnvContext', () => ({
@@ -45,7 +50,11 @@ vi.mock('@/store/settingsStore', () => ({
   ),
 }));
 vi.mock('@/store/sidebarStore', () => ({
-  useSidebarStore: Object.assign(() => ({}), { getState: () => ({ sideBarBookKey: 'book-1' }) }),
+  useSidebarStore: Object.assign(
+    (selector: (s: { sideBarBookKey: string }) => unknown) =>
+      selector({ sideBarBookKey: 'book-1' }),
+    { getState: () => ({ sideBarBookKey: 'book-1' }) },
+  ),
 }));
 
 import { eventDispatcher } from '@/utils/event';
@@ -124,5 +133,55 @@ describe('usePagination Apple Pencil bindings (#5501)', () => {
     await pressNativeKey('PencilSqueeze');
 
     expect(view.prev).toHaveBeenCalled();
+  });
+});
+
+describe('Android hardware keys in the reader', () => {
+  test('volume pages once, returns to system volume during speech, and releases on exit', async () => {
+    h.viewSettings = { volumeKeysToFlip: true };
+    const view = makeView();
+    const { unmount } = setupWithView(view);
+    expect(interceptKeys).toHaveBeenCalledWith({ volumeKeys: true });
+    await pressNativeKey('VolumeDown');
+    expect(view.next).toHaveBeenCalledTimes(1);
+
+    await act(() =>
+      eventDispatcher.dispatch('tts-playback-state', { bookKey: BOOK_KEY, state: 'playing' }),
+    );
+    expect(interceptKeys).toHaveBeenLastCalledWith({ volumeKeys: false });
+    await pressNativeKey('VolumeDown');
+    expect(view.next).toHaveBeenCalledTimes(1);
+    await act(() =>
+      eventDispatcher.dispatch('tts-playback-state', { bookKey: BOOK_KEY, state: 'paused' }),
+    );
+    expect(interceptKeys).toHaveBeenLastCalledWith({ volumeKeys: true });
+    unmount();
+    expect(interceptKeys).toHaveBeenLastCalledWith({ volumeKeys: false });
+  });
+
+  test('intercepts media buttons only while a media binding is enabled', async () => {
+    h.settingsState.settings.hardwarePageTurner = PENCIL_TURNER;
+    const view = makeView();
+    const { rerender } = setupWithView(view);
+    expect(interceptKeys).not.toHaveBeenCalled();
+    h.settingsState.settings.hardwarePageTurner = {
+      enabled: true,
+      bindings: {
+        ...PENCIL_TURNER.bindings,
+        pageNext: { source: 'native', id: 'MediaNext', label: 'Next' },
+      },
+    };
+    rerender();
+    expect(interceptKeys).toHaveBeenLastCalledWith({ pageTurnerKeys: true });
+    await pressNativeKey('MediaNext');
+    expect(view.next).toHaveBeenCalledTimes(1);
+    h.settingsState.settings.hardwarePageTurner = {
+      ...h.settingsState.settings.hardwarePageTurner,
+      enabled: false,
+    };
+    rerender();
+    expect(interceptKeys).toHaveBeenLastCalledWith({ pageTurnerKeys: false });
+    await pressNativeKey('MediaNext');
+    expect(view.next).toHaveBeenCalledTimes(1);
   });
 });

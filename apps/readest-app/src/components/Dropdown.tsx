@@ -9,6 +9,7 @@ import React, {
   useId,
 } from 'react';
 import { useDropdownContext } from '@/context/DropdownContext';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { Overlay } from './Overlay';
 import MenuItem from './MenuItem';
 
@@ -134,6 +135,8 @@ const Dropdown: React.FC<DropdownProps> = ({
     }
     onToggle?.(open);
   };
+
+  useAndroidBack(() => setIsDropdownOpen(false), isOpen);
 
   const toggleDropdown = () => {
     setIsFocused(!isOpen);

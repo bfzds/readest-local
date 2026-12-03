@@ -308,6 +308,25 @@ pub struct SelectDirectoryResponse {
     pub uri: Option<String>,
     pub path: Option<String>,
     pub error: Option<String>,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DocumentTreeRequest {
+    pub uri: String,
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DocumentTreeFile {
+    pub path: String,
+    pub uri: String,
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DocumentTreeResponse {
+    pub files: Vec<DocumentTreeFile>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

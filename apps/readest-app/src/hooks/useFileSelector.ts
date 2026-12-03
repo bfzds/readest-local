@@ -22,6 +22,8 @@ export interface SelectedFile {
   // For Tauri file
   path?: string;
   basePath?: string;
+  /** A provider document is opened by URI only when its import batch runs. */
+  documentEntry?: { uri: string; size: number; minSizeBytes: number; groupName: string };
 
   /**
    * The watched folder this file was scanned from, when it arrived through a

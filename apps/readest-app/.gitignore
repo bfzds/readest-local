@@ -62,8 +62,17 @@ next-env.d.ts
 # eslint
 .eslintcache
 
-#generated
-src-tauri/gen
+# Tauri init preserves an existing MainActivity. Keep our native input bridge.
+src-tauri/gen/**
+!src-tauri/gen/android/
+!src-tauri/gen/android/app/
+!src-tauri/gen/android/app/src/
+!src-tauri/gen/android/app/src/main/
+!src-tauri/gen/android/app/src/main/java/
+!src-tauri/gen/android/app/src/main/java/com/
+!src-tauri/gen/android/app/src/main/java/com/local/
+!src-tauri/gen/android/app/src/main/java/com/local/readest/
+!src-tauri/gen/android/app/src/main/java/com/local/readest/MainActivity.kt
 
 # local dev overrides (personal signing, etc.)
 src-tauri/tauri.*.local.json

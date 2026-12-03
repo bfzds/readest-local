@@ -180,8 +180,10 @@ export abstract class BaseAppService implements AppService {
     }
   }
 
-  async openFile(path: string, base: BaseDir): Promise<File> {
-    return await this.fs.openFile(path, base);
+  async openFile(path: string, base: BaseDir, filename?: string): Promise<File> {
+    return filename
+      ? await this.fs.openFile(path, base, filename)
+      : await this.fs.openFile(path, base);
   }
 
   async copyFile(

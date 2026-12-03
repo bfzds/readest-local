@@ -471,8 +471,13 @@ export async function importBook(
     }
 
     try {
-      const sourcePath = typeof file === 'string' ? file : file.name;
-      filename = typeof file === 'string' ? getFilename(file) : file.name;
+      // A document provider may identify a book by a number. Its display name
+      // carries the extension used by TXT conversion and PDF deduplication.
+      if (typeof file === 'string' && isContentURI(file)) {
+        fileobj = await fs.openFile(file, 'None');
+      }
+      const sourcePath = fileobj?.name ?? (typeof file === 'string' ? file : file.name);
+      filename = fileobj?.name ?? (typeof file === 'string' ? getFilename(file) : file.name);
       const isTxt = /\.txt$/i.test(filename);
       // Materialize the file into webview memory only when the JS path needs it
       // (TXT conversion, or the native-parser fallback below). Desktop EPUB/MOBI
@@ -481,7 +486,7 @@ export async function importBook(
       // hand it back to copyFile or discard it is a wasted memory spike.
       if (typeof file !== 'string' || isTxt) {
         if (typeof file === 'string') {
-          fileobj = await fs.openFile(file, 'None');
+          fileobj ??= await fs.openFile(file, 'None');
         } else {
           // A File object (web) is the content itself — nothing to open.
           fileobj = file;

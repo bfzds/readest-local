@@ -4,7 +4,7 @@
  * 渲染真实组件（chromium），验证：
  * 1. 挂载后从 bookDoc 加载章节 XHTML，经 srcdoc 渲染进 iframe，
  *    编辑后可保存并回调 onSave(html)，html 包含修改后的文本。
- * 2. 取消按钮在 window.confirm 返回 true 时才调用 onCancel。
+ * 2. 取消编辑后，只有在弹窗确认放弃更改时才调用 onCancel。
  *
  * mock useTranslation（项目惯例，见 dropdown-viewport.browser.test.tsx），
  * 否则真实 hook 会触发 i18next http-backend 初始化（网络请求），测试不稳。
@@ -16,7 +16,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useCallback } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { EditorView } from '@/app/reader/editor/EditorView';
 import { BookDoc } from '@/libs/document';
@@ -67,7 +67,6 @@ describe('EditorView', () => {
   });
 
   it('calls cancel after confirming', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const onCancel = vi.fn();
     render(<EditorView bookDoc={bookDoc} sectionIndex={0} onSave={vi.fn()} onCancel={onCancel} />);
 
@@ -76,7 +75,16 @@ describe('EditorView', () => {
       expect(iframe.contentDocument?.body.textContent).toContain('Hello world');
     });
 
-    screen.getByRole('button', { name: /Cancel/ }).click();
-    expect(onCancel).toHaveBeenCalled();
+    const cancelEdit = screen.getByRole('button', { name: 'Cancel' });
+    fireEvent.click(cancelEdit);
+    let prompt = await screen.findByRole('alert');
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    fireEvent.click(cancelEdit);
+    prompt = await screen.findByRole('alert');
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Discard' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

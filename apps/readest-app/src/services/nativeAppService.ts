@@ -35,12 +35,18 @@ import {
   DistChannel,
   LibraryLock,
   SaveLibraryBooksOptions,
+  SelectDirectoryMode,
 } from '@/types/system';
 import type { Book } from '@/types/book';
 import { getOSPlatform, isContentURI, isFileURI, isValidURL } from '@/utils/misc';
-import { getDirPath, getFilename } from '@/utils/path';
+import { getDirPath, getDocumentTreeName, getFilename } from '@/utils/path';
 import { NativeFile, RemoteFile } from '@/utils/file';
-import { copyURIToPath } from '@/utils/bridge';
+import {
+  copyURIToPath,
+  listDocumentTree,
+  selectDirectory as pickNativeDirectory,
+} from '@/utils/bridge';
+import { md5 } from '@/utils/md5';
 import { copyFiles } from '@/utils/files';
 import { detectViewTransitionGroup, detectViewTransitionsAPI } from '@/utils/viewTransition';
 
@@ -309,28 +315,17 @@ export const nativeFileSystem: FileSystem = {
   async openFile(path: string, base: BaseDir, name?: string) {
     const normalizedPath = OS_TYPE === 'ios' ? safeDecodePath(path) : path;
     const { fp, baseDir } = this.resolvePath(normalizedPath, base);
-    let fname = safeDecodePath(name || getFilename(fp));
+    const fname = name || getFilename(fp);
     if (isValidURL(path)) {
       return await new RemoteFile(path, fname).open();
     } else if (isContentURI(path) || (isFileURI(path) && OS_TYPE === 'ios')) {
-      fname = safeDecodePath(await basename(path));
-      if (path.includes('com.android.externalstorage')) {
-        // If the URI is from shared internal storage (like /storage/emulated/0),
-        // we can access it directly using the path — no need to copy.
-        return await new NativeFile(fp, fname, baseDir ? baseDir : null).open();
-      } else {
-        // Otherwise, for content:// URIs (e.g. from MediaStore, Drive, or third-party apps),
-        // or file:// URIs is security scoped resource in iOS (e.g. from Files app),
-        // we cannot access the file directly — so we copy it to a temporary cache location.
-        const prefix = await this.getPrefix('Cache');
-        const dst = await join(prefix, decodeURIComponent(fname));
-        const res = await copyURIToPath({ uri: path, dst });
-        if (!res.success) {
-          console.error('Failed to open file:', res);
-          throw new Error('Failed to open file');
-        }
-        return await new NativeFile(dst, fname, baseDir ? baseDir : null).open();
-      }
+      // Android basename queries DISPLAY_NAME; it is already text, not an encoded URI.
+      const providerName = name || (await basename(path));
+      const displayName = OS_TYPE === 'ios' ? safeDecodePath(providerName) : providerName;
+      const dst = await join(await this.getPrefix('Cache'), `document-${md5(path)}`);
+      const res = await copyURIToPath({ uri: path, dst });
+      if (!res.success) throw new Error(res.error || 'Failed to open file');
+      return await new NativeFile(dst, displayName || fname).open();
     } else if (isFileURI(path)) {
       return await new NativeFile(fp, fname, baseDir ? baseDir : null).open();
     } else if (OS_TYPE === 'android') {
@@ -477,6 +472,12 @@ export const nativeFileSystem: FileSystem = {
     }
   },
   async readDir(path: string, base: BaseDir, extensions?: string[]) {
+    if (OS_TYPE === 'android' && base === 'None' && getDocumentTreeName(path)) {
+      const tree = new URL(path);
+      tree.hash = '';
+      const files = await listDocumentTree(tree.href, extensions || []);
+      return files.map(({ path, uri, size }) => ({ path, uri, size: size ?? -1 }));
+    }
     const { fp, baseDir } = this.resolvePath(path, base);
 
     const getRelativePath = (filePath: string, basePath: string): string => {
@@ -701,7 +702,20 @@ export class NativeAppService extends BaseAppService {
     await this.prepareBooksDir();
   }
 
-  async selectDirectory(): Promise<string> {
+  async selectDirectory(mode: SelectDirectoryMode = 'read'): Promise<string> {
+    if (OS_TYPE === 'android') {
+      const selected = await pickNativeDirectory();
+      if (selected.error) throw new Error(selected.error);
+      if (selected.cancelled) return '';
+      if (selected.path) {
+        await this.allowPathsInScopes([selected.path], true);
+        return selected.path;
+      }
+      if (mode === 'read' && selected.uri) {
+        return `${selected.uri}#${encodeURIComponent(selected.name || '')}`;
+      }
+      throw new Error('This operation requires a writable local directory');
+    }
     const selected = await openDialog({
       directory: true,
       multiple: false,
@@ -740,6 +754,8 @@ export class NativeAppService extends BaseAppService {
    */
   async allowPathsInScopes(paths: string[], isDirectory: boolean): Promise<void> {
     try {
+      paths = paths.filter((path) => !isContentURI(path));
+      if (paths.length === 0) return;
       await invoke('allow_paths_in_scopes', { paths, isDirectory });
     } catch (e) {
       console.warn('allow_paths_in_scopes failed:', e);

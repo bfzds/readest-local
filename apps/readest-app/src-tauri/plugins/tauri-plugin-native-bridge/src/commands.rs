@@ -225,6 +225,14 @@ pub(crate) async fn show_lookup_popover<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn list_document_tree<R: Runtime>(
+    app: AppHandle<R>,
+    payload: DocumentTreeRequest,
+) -> Result<Vec<DocumentTreeFile>> {
+    Ok(app.native_bridge().list_document_tree(payload)?.files)
+}
+
+#[command]
 pub(crate) async fn select_directory<R: Runtime>(
     app: AppHandle<R>,
     callback_state: State<'_, DirectoryCallbackState<R>>,

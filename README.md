@@ -24,7 +24,7 @@ Readest Local 是 [Readest](https://github.com/readest/readest) v0.12.1 的纯�
 
 ```powershell
 pnpm install
-pnpm --filter @readest/readest-app setup-vendors
+pnpm --filter readest-local setup-vendors
 pnpm tauri build
 ```
 

@@ -274,6 +274,15 @@ impl<R: Runtime> NativeBridge<R> {
 }
 
 impl<R: Runtime> NativeBridge<R> {
+    pub fn list_document_tree(
+        &self,
+        payload: DocumentTreeRequest,
+    ) -> crate::Result<DocumentTreeResponse> {
+        self.0
+            .run_mobile_plugin("list_document_tree", payload)
+            .map_err(Into::into)
+    }
+
     pub fn select_directory(&self) -> crate::Result<SelectDirectoryResponse> {
         self.0
             .run_mobile_plugin("select_directory", ())

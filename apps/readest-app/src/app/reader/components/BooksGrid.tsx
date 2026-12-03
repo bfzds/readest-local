@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Insets } from '@/types/misc';
@@ -146,6 +147,7 @@ export const BookCellInner: React.FC<BookCellProps> = ({
   // desktop after the hover toolbar was removed. Toggle via the shortcut
   // event; closes on commit/Escape/backdrop click (PageJumpInput onEditEnd).
   const [pageJumpOpen, setPageJumpOpen] = useState(false);
+  useAndroidBack(() => setPageJumpOpen(false), pageJumpOpen);
   useEffect(() => {
     const togglePageJump = (event: CustomEvent) => {
       if (event.detail?.bookKey === bookKey) setPageJumpOpen((open) => !open);

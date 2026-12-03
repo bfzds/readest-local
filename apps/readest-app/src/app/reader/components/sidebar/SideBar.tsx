@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -43,16 +43,10 @@ const SideBar = ({}) => {
     getSearchStatus,
   } = useSidebarStore();
   const searchNavState = sideBarBookKey ? getSearchNavState(sideBarBookKey) : null;
-  const {
-    searchTerm = '',
-    searchResults = null,
-    searchProgress = 1,
-    searchError = null,
-  } = searchNavState || {};
+  const { searchResults = null, searchProgress = 1, searchError = null } = searchNavState || {};
   const getBookData = useBookDataStore((s) => s.getBookData);
   const getConfig = useBookDataStore((s) => s.getConfig);
   const { getView, getViewSettings } = useReaderStore();
-  const searchTermRef = useRef(searchTerm);
   const isMobile = window.innerWidth < 640;
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
   const {
@@ -110,10 +104,6 @@ const SideBar = ({}) => {
   }, [isSideBarVisible]);
 
   useEffect(() => {
-    searchTermRef.current = searchTerm;
-  }, [searchTerm]);
-
-  useEffect(() => {
     eventDispatcher.on('search-term', onSearchEvent);
     return () => {
       eventDispatcher.off('search-term', onSearchEvent);
@@ -168,13 +158,13 @@ const SideBar = ({}) => {
   }, [sideBarBookKey, clearSearch]);
 
   const handleHideSideBar = useCallback(() => {
-    if (searchTermRef.current) {
+    if (isSearchBarVisible) {
       handleHideSearchBar();
     } else if (!isSideBarPinned) {
       setSideBarVisible(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sideBarBookKey, isSideBarPinned]);
+  }, [handleHideSearchBar, isSearchBarVisible, isSideBarPinned, setSideBarVisible]);
 
   // Ctrl+W / 聚焦时 Ctrl+F 关闭搜索栏由 useBookShortcuts 的捕获阶段拦截
   // dispatch close-search-bar（SearchBar 输入框 onKeyDown 与 closeWindow 仅为
@@ -195,7 +185,7 @@ const SideBar = ({}) => {
   useEscapeHandler(
     'sidebar',
     (): boolean => {
-      if (!isSideBarVisible && !isSearchBarVisible) return false;
+      if (!isSearchBarVisible && (!isSideBarVisible || isSideBarPinned)) return false;
       handleHideSideBar();
       return true;
     },

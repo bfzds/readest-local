@@ -25,18 +25,24 @@ def parse_chinese_num(s):
     return total + section
 
 def parse_file(name):
-    m = re.search(r'第\s*([一二三四五六七八九十百零两\d]+)\s*章', name)
+    m = re.search(r'第\s*([一二三四五六七八九十百千零两\d]+)\s*章', name)
     num = None
     if m:
         raw = re.sub(r'\s', '', m.group(1))
         num = int(raw) if raw.isdigit() else parse_chinese_num(raw)
     return num, ('炫彩' in name)
 
-def build_order(dirpath, mode):
-    files = [f for f in os.listdir(dirpath)
-             if f.lower().endswith('.txt') and '全本' not in f]
-    parsed = [dict(file=f, num=parse_file(f)[0], is_xc=parse_file(f)[1],
-                   full=os.path.join(dirpath, f)) for f in files]
+def build_order(dirpath, mode, out=None):
+    output_exists = out is not None and os.path.exists(out)
+    parsed = []
+    with os.scandir(dirpath) as entries:
+        for entry in sorted(entries, key=lambda e: e.name):
+            if not entry.name.lower().endswith('.txt') or '全本' in entry.name:
+                continue
+            if not entry.is_file() or (output_exists and os.path.samefile(entry.path, out)):
+                continue
+            num, is_xc = parse_file(entry.name)
+            parsed.append(dict(file=entry.name, num=num, is_xc=is_xc, full=entry.path))
     numbered   = [x for x in parsed if x['num'] is not None]
     unnumbered = [x for x in parsed if x['num'] is None]
     if mode == 'C':
@@ -53,29 +59,29 @@ def title_of(name):
 
 def clean_text(s):
     s = re.sub(r'^[\s\u3000]+', '', s)
-    s = re.sub(r'(\r?\n[\s\u3000]*){3,}', '\r\n\r\n', s)
+    s = re.sub(r'\n(?:[^\S\n]*\n){2,}', '\n\n', s)
     return re.sub(r'[\s\u3000]+$', '', s)
 
 def merge(dirpath, mode, out):
-    order = build_order(dirpath, mode)
-    outabs = os.path.abspath(out)
-    order = [x for x in order if x['file'] != os.path.basename(outabs)]  # 排除输出文件自身
+    order = build_order(dirpath, mode, out)
+    if not order:
+        raise ValueError('没有可合并的 txt 文件。')
     parts, report = [], []
     for it in order:
-        with open(it['full'], 'r', encoding='utf-8') as f:
+        with open(it['full'], 'r', encoding='utf-8-sig') as f:
             content = clean_text(f.read())
-        parts.append('\r\n\r\n========== ' + title_of(it['file']) + ' ==========\r\n\r\n')
+        parts.append('\n\n========== ' + title_of(it['file']) + ' ==========\n\n')
         parts.append(content)
         chars = len(re.sub(r'\s', '', content))
         report.append((it['file'], '炫彩' if it['is_xc'] else '正章', chars))
-    header = ('《' + TITLE + '》全本（自动合并）\r\n'
+    header = ('《' + TITLE + '》全本（自动合并）\n'
               + ('合并模式：C-正文+附录(正章在前,炫彩追加到末尾)' if mode == 'C'
-                 else '合并模式：A-完整合订·按章交错') + '\r\n'
-              + '合并时间：' + datetime.now().strftime('%Y/%m/%d %H:%M:%S') + '\r\n'
-              + '共 ' + str(len(order)) + ' 篇\r\n\r\n')
+                 else '合并模式：A-完整合订·按章交错') + '\n'
+              + '合并时间：' + datetime.now().strftime('%Y/%m/%d %H:%M:%S') + '\n'
+              + '共 ' + str(len(order)) + ' 篇\n\n')
     total = sum(r[2] for r in report)
-    with open(out, 'w', encoding='utf-8-sig') as f:
-        f.write(header + ''.join(parts).strip() + '\r\n')
+    with open(out, 'w', encoding='utf-8-sig', newline='\r\n') as f:
+        f.write(header + ''.join(parts).strip() + '\n')
     return out, mode, total, report
 
 def report(res):
@@ -103,7 +109,10 @@ def run_batch(args):
     if not os.path.isdir(dirp):
         print('[错误] 目录不存在: ' + dirp); sys.exit(1)
     out = out or os.path.join(os.path.abspath(dirp), TITLE + '·全本.txt')
-    report(merge(dirp, mode, out))
+    try:
+        report(merge(dirp, mode, out))
+    except (OSError, ValueError) as exc:
+        sys.exit('[错误] ' + str(exc))
 
 def interactive():
     print('\n' + '=' * 48)
@@ -114,10 +123,11 @@ def interactive():
     out_override = None
     while True:
         ok = os.path.isdir(work)
-        lst = build_order(work, mode) if ok else []
-        n = len(lst)
         default_out = (os.path.join(work, TITLE + '·全本.txt') if ok else '')
-        shown_out = out_override or default_out or '(未设置)'
+        out = os.path.join(work, out_override) if out_override else default_out
+        shown_out = out or '(未设置)'
+        lst = build_order(work, mode, out) if ok else []
+        n = len(lst)
         print('\n' + '-' * 48)
         print('当前设置:')
         print('  目标目录: ' + (work if ok else '[无效] ' + work))
@@ -152,14 +162,17 @@ def interactive():
             if not ok or n == 0:
                 print('  [!] 目标目录无效或没有 txt，请先选 [3] 更换目标目录。')
                 continue
-            out = out_override or default_out
             if not out.lower().endswith('.txt'):
                 print('  [!] 输出文件需为 .txt。请先选 [2] 设置。')
                 continue
             ans = input('  确认开始合并？(y/N): ').strip().lower()
             if ans not in ('y', 'yes'):
                 print('  已取消。'); continue
-            report(merge(work, mode, out))
+            try:
+                report(merge(work, mode, out))
+            except (OSError, ValueError) as exc:
+                print('  [错误] ' + str(exc))
+                continue
             input('  按回车返回菜单...')
         else:
             print('  无效输入。')

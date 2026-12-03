@@ -1,12 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { FoliateView } from '@/types/view';
 import { ViewSettings } from '@/types/book';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useSidebarStore } from '@/store/sidebarStore';
+import { useDeviceControlStore } from '@/store/deviceStore';
+import { isNativeAndroid } from '@/hooks/useAndroidBack';
+import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { eventDispatcher } from '@/utils/event';
-import { resolvePageTurn, normalizeDomKeyEvent, KeyCandidate } from '@/utils/keybinding';
+import {
+  resolvePageTurn,
+  normalizeDomKeyEvent,
+  isPencilNativeKey,
+  KeyCandidate,
+} from '@/utils/keybinding';
 import { isTauriAppPlatform } from '@/services/environment';
 import { tauriGetWindowLogicalPosition } from '@/utils/window';
 import { getReadingRulerMoveDirection } from '../utils/readingRuler';
@@ -191,10 +199,15 @@ export const usePagination = (
   // Reactive subscription: drives the effect dependency array below. The
   // handlers themselves re-read via getState() to avoid stale closures.
   const hardwarePageTurner = useSettingsStore((s) => s.settings.hardwarePageTurner);
-  // While this book's TTS is actively playing, the volume keys must control the
-  // system volume instead of flipping pages (#4691). The ref is read by the
-  // hardware page-turn guard below.
-  const ttsPlayingRef = useRef(false);
+  const [ttsPlaying, setTtsPlaying] = useState(
+    () => ttsSessionManager.getPlaybackState() === 'playing',
+  );
+  const activeBook = useSidebarStore((s) => s.sideBarBookKey) === bookKey;
+  const useVolumeKeys =
+    activeBook &&
+    !!getViewState(bookKey)?.inited &&
+    !!getViewSettings(bookKey)?.volumeKeysToFlip &&
+    !ttsPlaying;
 
   const handlePageFlip = async (
     msg: MessageEvent | CustomEvent | React.MouseEvent<HTMLDivElement, MouseEvent>,
@@ -293,14 +306,18 @@ export const usePagination = (
     } else if (msg instanceof CustomEvent) {
       const viewSettings = getViewSettings(bookKey);
       // While TTS is playing, volume keys control the volume, not pagination.
-      // The native layer still forwards the key here (iOS via a lingering KVO,
-      // Android calls onNativeKeyDown unconditionally), so guard it here too.
       if (
         msg.type === 'native-key-down' &&
         viewSettings?.volumeKeysToFlip &&
-        !ttsPlayingRef.current
+        !ttsPlaying &&
+        useSidebarStore.getState().sideBarBookKey === bookKey
       ) {
         const { keyName } = msg.detail;
+        if (
+          (keyName !== 'VolumeUp' && keyName !== 'VolumeDown') ||
+          useDeviceControlStore.getState().keyLearnMode
+        )
+          return;
         setHoveredBookKey('');
         if (keyName === 'VolumeUp') {
           if (viewSettings.readingRulerEnabled && dispatchReadingRulerMove('up')) {
@@ -339,6 +356,7 @@ export const usePagination = (
   // All resolve through the shared binding registry. Suppressed while the
   // toolbar is visible so D-pad keys keep driving toolbar spatial navigation.
   const handleHardwarePageTurn = (candidate: KeyCandidate): boolean => {
+    if (useDeviceControlStore.getState().keyLearnMode) return false;
     const settings = useSettingsStore.getState().settings.hardwarePageTurner;
     if (!settings?.enabled) return false;
     if (useReaderStore.getState().hoveredBookKey) return false;
@@ -411,15 +429,25 @@ export const usePagination = (
   useEffect(() => {
     const handlePlaybackState = (event: Event) => {
       const detail = (event as CustomEvent).detail as { bookKey?: string; state?: string };
-      if (detail?.bookKey !== bookKey) return;
-      const playing = detail.state === 'playing';
-      ttsPlayingRef.current = playing;
+      setTtsPlaying(detail?.state === 'playing');
     };
     eventDispatcher.on('tts-playback-state', handlePlaybackState);
     return () => {
       eventDispatcher.off('tts-playback-state', handlePlaybackState);
     };
-  }, [bookKey]);
+  }, []);
+
+  useEffect(() => {
+    if (!useVolumeKeys || !isNativeAndroid()) return;
+    const device = useDeviceControlStore.getState();
+    device.acquireVolumeKeyInterception();
+    eventDispatcher.on('native-key-down', handlePageFlip);
+    return () => {
+      eventDispatcher.off('native-key-down', handlePageFlip);
+      device.releaseVolumeKeyInterception();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookKey, useVolumeKeys]);
 
   // Hardware page turner: native-key + DOM-key listeners and native
   // media-key interception, re-evaluated whenever the setting changes.
@@ -428,6 +456,7 @@ export const usePagination = (
   // for them would claim MPRemoteCommandCenter next/prev-track and drag the
   // app into the Now Playing eligibility rules (#4691).
   useEffect(() => {
+    if (!hardwarePageTurner?.enabled || !activeBook) return;
     const bindings = hardwarePageTurner?.bindings;
     const nativeBindings = [
       bindings?.pagePrev,
@@ -437,8 +466,13 @@ export const usePagination = (
       bindings?.refresh,
     ].filter((b) => b?.source === 'native');
     const hasNativeBinding = nativeBindings.length > 0;
+    const device = useDeviceControlStore.getState();
+    const interceptMedia =
+      isNativeAndroid() && nativeBindings.some((b) => b && !isPencilNativeKey(b.id));
 
     if (hasNativeBinding) {
+      device.ensureKeyForwarding();
+      if (interceptMedia) device.acquirePageTurnerKeyInterception();
       eventDispatcher.on('native-key-down', handleHardwareNativeKey);
     }
     window.addEventListener('keydown', handleHardwareDomKey, true);
@@ -447,6 +481,7 @@ export const usePagination = (
     return () => {
       if (hasNativeBinding) {
         eventDispatcher.off('native-key-down', handleHardwareNativeKey);
+        if (interceptMedia) device.releasePageTurnerKeyInterception();
       }
       window.removeEventListener('keydown', handleHardwareDomKey, true);
       window.removeEventListener('message', handleHardwareDomKey);
@@ -456,7 +491,7 @@ export const usePagination = (
     // object identity. Re-running acquire/release on any change is safe
     // because interception is reference-counted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hardwarePageTurner]);
+  }, [bookKey, hardwarePageTurner, activeBook]);
 
   // Touch swipe page flip for fixed-layout books — registered as a touch interceptor
   // so it participates in the priority-based consumption chain.

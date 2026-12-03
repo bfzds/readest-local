@@ -305,7 +305,9 @@ describe('deviceStore', () => {
       const { eventDispatcher } = await import('@/utils/event');
       useDeviceControlStore.getState().acquirePageTurnerKeyInterception();
 
-      window.onNativeKeyDown?.('Back', 4);
+      vi.mocked(eventDispatcher.dispatchSync).mockReturnValueOnce(true).mockReturnValueOnce(false);
+      expect(window.onNativeKeyDown?.('Back', 4)).toBe(true);
+      expect(window.onNativeKeyDown?.('Back', 4)).toBe(false);
 
       expect(eventDispatcher.dispatchSync).toHaveBeenCalledWith('native-key-down', {
         keyName: 'Back',

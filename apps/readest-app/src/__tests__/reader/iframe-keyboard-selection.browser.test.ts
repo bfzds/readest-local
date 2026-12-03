@@ -49,7 +49,8 @@ describe('extendSelectionFromContents (#4728)', () => {
 
   test('Ctrl+Shift+ArrowRight extends the selection by a word', () => {
     const { doc, win } = renderSection('<p>Hello world from Readest</p>');
-    const sel = selectRange(win, doc.querySelector('p')!.firstChild!, 0, 5); // "Hello"
+    // Native word movement may include the following space on Windows.
+    const sel = selectRange(win, doc.querySelector('p')!.firstChild!, 0, 7); // "Hello w"
 
     extendSelectionFromContents(
       [{ doc }],
@@ -57,13 +58,12 @@ describe('extendSelectionFromContents (#4728)', () => {
       true,
     );
 
-    expect(sel.toString()).toContain('world');
-    expect(sel.toString().length).toBeGreaterThan(6);
+    expect(sel.toString().trimEnd()).toBe('Hello world');
   });
 
   test('Alt(Option)+Shift+ArrowRight extends by a word (macOS modifier)', () => {
     const { doc, win } = renderSection('<p>Hello world from Readest</p>');
-    const sel = selectRange(win, doc.querySelector('p')!.firstChild!, 0, 5);
+    const sel = selectRange(win, doc.querySelector('p')!.firstChild!, 0, 7);
 
     extendSelectionFromContents(
       [{ doc }],
@@ -71,7 +71,7 @@ describe('extendSelectionFromContents (#4728)', () => {
       true,
     );
 
-    expect(sel.toString()).toContain('world');
+    expect(sel.toString().trimEnd()).toBe('Hello world');
   });
 
   test('Shift+ArrowLeft moves the active edge back by a character', () => {
@@ -130,7 +130,7 @@ describe('extendSelectionFromContents (#4728)', () => {
     const a = renderSection('<p>First section</p>');
     const b = renderSection('<p>Second section</p>');
     a.win.getSelection()!.removeAllRanges();
-    const sel = selectRange(b.win, b.doc.querySelector('p')!.firstChild!, 0, 6); // "Second"
+    const sel = selectRange(b.win, b.doc.querySelector('p')!.firstChild!, 0, 8); // "Second s"
 
     const handled = extendSelectionFromContents(
       [{ doc: a.doc }, { doc: b.doc }],
@@ -139,6 +139,6 @@ describe('extendSelectionFromContents (#4728)', () => {
     );
 
     expect(handled).toBe(true);
-    expect(sel.toString()).toContain('section');
+    expect(sel.toString()).toBe('Second section');
   });
 });

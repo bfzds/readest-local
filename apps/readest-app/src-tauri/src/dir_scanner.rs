@@ -53,6 +53,9 @@ fn read_dir_sync(
     if recursive {
         for entry_result in WalkDir::new(path).into_iter() {
             match entry_result {
+                Ok(entry) if entry.depth() == 0 && !entry.path().is_dir() => {
+                    return Err("Failed to read directory: not a directory".to_string());
+                }
                 Ok(entry) => {
                     if entry.file_type().is_file() {
                         // 复用目录项自带的 metadata，避免对同一路径再开一次。
@@ -66,6 +69,7 @@ fn read_dir_sync(
                         }
                     }
                 }
+                Err(e) if e.depth() == 0 => return Err(format!("Failed to read directory: {e}")),
                 Err(e) => {
                     log::warn!("RUST: Skipping file due to error: {}", e);
                 }
@@ -155,6 +159,25 @@ mod tests {
         let files = read_dir_sync(dir.to_str().unwrap(), true, &["txt".to_string()]).unwrap();
         assert_eq!(files.len(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recursive_reports_missing_root() {
+        let dir = temp_dir("missing-root");
+        let missing = dir.join("absent");
+        let result = read_dir_sync(missing.to_str().unwrap(), true, &[]);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn recursive_rejects_a_file_as_root() {
+        let dir = temp_dir("file-root");
+        let file = dir.join("sample.epub");
+        fs::write(&file, "sample").unwrap();
+        let result = read_dir_sync(file.to_str().unwrap(), true, &[]);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_err());
     }
 
     #[test]

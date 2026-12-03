@@ -15,6 +15,7 @@ export default defineConfig({
     'process.env': JSON.stringify(env),
   },
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: { '@pdfjs': resolve(__dirname, 'public/vendor/pdfjs') },
     conditions: ['development'],
   },
@@ -26,6 +27,7 @@ export default defineConfig({
       '@tauri-apps/api/path',
       '@tauri-apps/api/core',
       '@testing-library/react',
+      'react-virtuoso',
       '@zip.js/zip.js',
       'franc-min',
       'iso-639-2',

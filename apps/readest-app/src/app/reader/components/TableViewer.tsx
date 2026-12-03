@@ -22,13 +22,14 @@ const TableViewer: React.FC<TableViewerProps> = ({ gridInsets, html, onClose }) 
   const [isDragging, setIsDragging] = useState(false);
   const [showZoomLabel, setShowZoomLabel] = useState(true);
   const dragStart = useRef({ x: 0, y: 0 });
+  const dragPointer = useRef<number | null>(null);
   const wasDragging = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const zoomLabelTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Escape (desktop) and Android Back key → close the viewer.
-  useKeyDownActions({ onCancel: onClose });
+  useKeyDownActions({ onCancel: onClose, enabled: !!html });
 
   const hideZoomLabelAfterDelay = () => {
     if (zoomLabelTimeoutRef.current) {
@@ -118,8 +119,10 @@ const TableViewer: React.FC<TableViewerProps> = ({ gridInsets, html, onClose }) 
     hideZoomLabelAfterDelay();
   };
 
-  const handleContentMouseDown = (e: React.MouseEvent) => {
-    if (isDragging || scale <= 1) return;
+  const handleContentPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointer.current !== null || e.button !== 0 || scale <= 1) return;
+    dragPointer.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
     e.stopPropagation();
     e.preventDefault();
 
@@ -128,8 +131,8 @@ const TableViewer: React.FC<TableViewerProps> = ({ gridInsets, html, onClose }) 
     dragStart.current = { x: e.clientX - position.x, y: e.clientY - position.y };
   };
 
-  const handleContentMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging || scale <= 1) return;
+  const handleContentPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointer.current !== e.pointerId || scale <= 1) return;
     e.preventDefault();
 
     wasDragging.current = true;
@@ -139,10 +142,11 @@ const TableViewer: React.FC<TableViewerProps> = ({ gridInsets, html, onClose }) 
     setPosition({ x: newX, y: newY });
   };
 
-  const handleContentMouseUp = (e: React.MouseEvent) => {
-    if (isDragging) {
-      e.stopPropagation();
-    }
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointer.current !== e.pointerId) return;
+    dragPointer.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId);
     setIsDragging(false);
   };
 
@@ -208,14 +212,16 @@ const TableViewer: React.FC<TableViewerProps> = ({ gridInsets, html, onClose }) 
           ref={contentRef}
           className='table-viewer-content max-h-full max-w-full transform-gpu select-none overflow-auto rounded-lg bg-base-100 text-base-content shadow-2xl'
           onClick={handleContentClick}
-          onMouseDown={handleContentMouseDown}
-          onMouseMove={handleContentMouseMove}
-          onMouseUp={handleContentMouseUp}
-          onMouseLeave={handleContentMouseUp}
+          onPointerDown={handleContentPointerDown}
+          onPointerMove={handleContentPointerMove}
+          onPointerUp={finishDrag}
+          onPointerCancel={finishDrag}
+          onLostPointerCapture={finishDrag}
           style={{
             transform: `scale(${scale}) translate(${position.x / scale}px, ${position.y / scale}px)`,
             transition: 'transform 0.05s ease-out',
             cursor: cursorStyle,
+            touchAction: scale > 1 ? 'none' : 'auto',
             padding: '24px',
           }}
           dangerouslySetInnerHTML={{ __html: html }}

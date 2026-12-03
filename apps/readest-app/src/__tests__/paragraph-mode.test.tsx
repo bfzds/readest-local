@@ -431,6 +431,22 @@ describe('paragraph mode', () => {
       toJSON: () => ({}),
     } as DOMRect);
 
+  it('discards a cancelled swipe and turns exactly once on the next swipe', async () => {
+    const { container } = await renderVisibleOverlay(vi.fn());
+    const dialog = container.querySelector('[role="dialog"]')!;
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    const point = (x: number) => ({ touches: [{ clientX: x, clientY: 80, identifier: 1 }] });
+    fireEvent.touchStart(dialog, point(220));
+    fireEvent.touchCancel(dialog);
+    fireEvent.touchMove(dialog, point(120));
+    expect(dispatch).not.toHaveBeenCalledWith('paragraph-next', expect.anything());
+    fireEvent.touchStart(dialog, point(220));
+    fireEvent.touchMove(dialog, point(120));
+    fireEvent.touchMove(dialog, point(80));
+    fireEvent.touchEnd(dialog);
+    expect(dispatch.mock.calls.filter(([name]) => name === 'paragraph-next')).toHaveLength(1);
+  });
+
   it('reveals the controls instead of exiting when the backdrop is tapped', async () => {
     const dispatchSpy = vi.spyOn(eventDispatcher, 'dispatch');
     const onClose = vi.fn();

@@ -72,6 +72,7 @@ import { MIMETYPES, EXTS } from '@/libs/document';
 import { makeSafeFilename } from '@/utils/misc';
 
 import { useSpatialNavigation } from '../hooks/useSpatialNavigation';
+import { restoreShelfScroll } from '../utils/shelfScroll';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
 import Spinner from '@/components/Spinner';
 import ModalPortal from '@/components/ModalPortal';
@@ -79,6 +80,7 @@ import BookCover from '@/components/BookCover';
 import BookContextMenuPopup from './BookContextMenuPopup';
 import BookshelfItem, { generateBookshelfItems } from './BookshelfItem';
 import SelectModeActions from './SelectModeActions';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import GroupingModal from './GroupingModal';
 import SetStatusAlert from './SetStatusAlert';
 import RecentShelf, { RECENT_SHELF_BOOK_COUNT } from './RecentShelf';
@@ -255,13 +257,13 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   const [loading, setLoading] = useState(false);
   const [showSelectModeActions, setShowSelectModeActions] = useState(false);
   const [selectModeActionsHeight, setSelectModeActionsHeight] = useState(0);
-  const [bookIdsToDelete, setBookIdsToDelete] = useState<string[]>([]);
-  const [showDeleteAlert, setShowDeleteAlert] = useState(false);
+  const [deleteRequest, setDeleteRequest] = useState<{
+    bookIds: string[];
+    emptyGroups: string[];
+  } | null>(null);
   const [showStatusAlert, setShowStatusAlert] = useState(false);
   const [showGroupingModal, setShowGroupingModal] = useState(false);
-  const [emptyGroupsToDelete, setEmptyGroupsToDelete] = useState<string[]>([]);
-
-  const abortDeletionRef = useRef(false);
+  const activeDeletion = useRef<AbortController | null>(null);
   const iconSize15 = useResponsiveSize(15);
   const autofocusRef = useAutoFocus<HTMLDivElement>();
   useSpatialNavigation(autofocusRef);
@@ -381,6 +383,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         return [];
       }
       const items = generateBookshelfItems(filteredShelfBooks, groupName);
+      // A group without search matches may still contain books.
+      if (queryTerm) return items;
       // Groups are derived from books, so a freshly created (still empty) group
       // would not show up. Re-surface empty-yet-existing groups at their level.
       const seen = new Set(items.filter((i): i is BooksGroup => 'books' in i).map((g) => g.name));
@@ -425,6 +429,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     }
   }, [
     filteredShelfBooks,
+    queryTerm,
     groupBy,
     groupId,
     manualGroupName,
@@ -586,17 +591,22 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     }
   };
 
-  // `bookIdsToDelete` always holds book hashes by the time we get here —
-  // group ids are expanded into their constituent hashes at intake (see
-  // `deleteSelectedBooks` and `handleDeleteBooksIntent`), so a top-level
-  // folder is now resolved against the rendered group's `books` rollup,
-  // which already includes nested sub-folder books.
+  const requestDeletion = (bookIds: string[], emptyGroups: string[] = []) => {
+    activeDeletion.current?.abort();
+    activeDeletion.current = null;
+    setDeleteRequest({ bookIds, emptyGroups });
+    setShowSelectModeActions(false);
+  };
+
   const getBooksToDelete = () => {
-    const wanted = new Set(bookIdsToDelete);
+    const wanted = new Set(deleteRequest?.bookIds);
     return filteredBooks.filter((book) => wanted.has(book.hash) && !book.deletedAt);
   };
 
   const confirmDelete = async (purgeData: boolean) => {
+    if (!deleteRequest || activeDeletion.current) return;
+    const controller = new AbortController();
+    activeDeletion.current = controller;
     const books = getBooksToDelete();
     // Toggling "purge all reading data" on the confirmation routes the whole
     // batch through the purge path, which also wipes each book's reading-data
@@ -605,21 +615,20 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     const concurrency = 20;
 
     for (let i = 0; i < books.length; i += concurrency) {
-      if (abortDeletionRef.current) {
-        abortDeletionRef.current = false;
-        break;
-      }
+      if (controller.signal.aborted) return;
       const batch = books.slice(i, i + concurrency);
       await Promise.all(batch.map((book) => deleteBook(book, false)));
     }
     // Selected empty groups carry no books, so the book batch above is empty
     // for them — remove them through the persistent-group delete path instead.
-    for (const name of emptyGroupsToDelete) {
-      await deleteGroupByName(name, false);
+    for (const name of deleteRequest.emptyGroups) {
+      if (controller.signal.aborted) return;
+      await deleteGroupByName(name, 'empty');
     }
-    setEmptyGroupsToDelete([]);
+    if (controller.signal.aborted) return;
+    activeDeletion.current = null;
     setSelectedBooks([]);
-    setShowDeleteAlert(false);
+    setDeleteRequest(null);
     setShowSelectModeActions(true);
   };
 
@@ -630,15 +639,15 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     const emptyGroups = ids
       .map((id) => findGroupById(sortedBookshelfItems, id))
       .filter((g): g is BooksGroup => g !== undefined && g.books.length === 0);
-    setEmptyGroupsToDelete(emptyGroups.map((g) => g.name));
     // Expand any group ids in the selection into the book hashes they
     // visually represent — `generateBookshelfItems` rolls nested-folder
     // books into the parent group, and we want every one of them queued
     // for deletion, not just the books whose own `groupId` happens to
     // match the top-level group's id.
-    setBookIdsToDelete(expandBookshelfSelection(ids, sortedBookshelfItems));
-    setShowSelectModeActions(false);
-    setShowDeleteAlert(true);
+    requestDeletion(
+      expandBookshelfSelection(ids, sortedBookshelfItems),
+      emptyGroups.map((g) => g.name),
+    );
   };
 
   const groupSelectedBooks = () => {
@@ -784,10 +793,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   );
 
   const handleDeleteBooksIntent = (event: CustomEvent) => {
-    const { ids } = event.detail;
-    setBookIdsToDelete(ids);
-    setShowSelectModeActions(false);
-    setShowDeleteAlert(true);
+    requestDeletion(event.detail.ids);
   };
 
   // Select-all is EDGE-TRIGGERED: the full selection is applied only when the
@@ -846,13 +852,16 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   }, [scroller, initialize, osInstance]);
 
   // Expose the Virtuoso scroller to the parent for pull-to-refresh & scroll save.
+  const stopScrollRestore = useRef<(() => void) | undefined>(undefined);
   const handleScrollerRef = useCallback(
     (el: HTMLElement | Window | null) => {
+      stopScrollRestore.current?.();
       const div = el instanceof HTMLElement ? el : null;
       setScroller(div);
       onScrollerRef(div as HTMLDivElement | null);
+      stopScrollRestore.current = div ? restoreShelfScroll(groupId, div) : undefined;
     },
-    [onScrollerRef],
+    [onScrollerRef, groupId],
   );
 
   const selectedBooks = getSelectedBooks();
@@ -949,7 +958,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     ],
   );
 
-  const commitDeleteGroup = (g: BooksGroup) => void deleteGroupByName(g.name, false);
+  const commitDeleteGroup = (g: BooksGroup) => void deleteGroupByName(g.name, 'all');
 
   // --- Dev-only: capture/restore the current shelf layout (button cluster in
   // the bottom-right corner). Compiled out of production builds. ---
@@ -1222,6 +1231,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // Right-click on empty shelf space → "Create New Group".
   const [blankContextMenu, setBlankContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  useAndroidBack(() => setCreateGroupOpen(false), createGroupOpen);
   const [newGroupName, setNewGroupName] = useState('');
 
   const endShelfDrag = useCallback(() => {
@@ -1244,14 +1254,15 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       .forEach((node) => node.classList.remove('drag-over-group', 'drag-over-merge'));
   }, []);
 
-  const deleteGroupByName = async (targetGroup: string, purgeData: boolean) => {
+  const deleteGroupByName = async (targetGroup: string, scope: 'empty' | 'all') => {
     // Delete the group's own books through the same book-delete path.
     const inGroupBooks = libraryBooks.filter(
       (b) =>
         !b.deletedAt && (b.groupName === targetGroup || b.groupName?.startsWith(targetGroup + '/')),
     );
+    if (scope === 'empty' && inGroupBooks.length > 0) return;
     for (const book of inGroupBooks) {
-      await (purgeData ? handleBookPurge(book, false) : handleBookDelete(book, false));
+      await handleBookDelete(book, false);
     }
     // Drop this group (and any persisted child groups) from bookkeeping.
     const live = useSettingsStore.getState().settings;
@@ -1853,6 +1864,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         <div ref={osRootRef} data-overlayscrollbars-initialize='' className='min-h-0 flex-1'>
           {!contentSearch?.query.trim() && hasItems && isGridMode && (
             <VirtuosoGrid<unknown, BookshelfListContext>
+              key={groupId}
               overscan={200}
               totalCount={gridTotalCount}
               components={GRID_VIRTUOSO_COMPONENTS}
@@ -1864,6 +1876,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           )}
           {!contentSearch?.query.trim() && hasItems && !isGridMode && (
             <Virtuoso<unknown, BookshelfListContext>
+              key={groupId}
               overscan={200}
               totalCount={sortedBookshelfItems.length}
               components={LIST_VIRTUOSO_COMPONENTS}
@@ -2012,7 +2025,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           />
         </ModalPortal>
       )}
-      {showDeleteAlert && (
+      {deleteRequest && (
         <div
           className={clsx('delete-alert fixed bottom-0 left-0 right-0 z-50 flex justify-center')}
           style={{
@@ -2025,10 +2038,13 @@ const Bookshelf: React.FC<BookshelfProps> = ({
               count: getBooksToDelete().length,
             })}
             showPurgeToggle
-            disableConfirm={getBooksToDelete().length === 0 && emptyGroupsToDelete.length === 0}
+            disableConfirm={
+              getBooksToDelete().length === 0 && deleteRequest.emptyGroups.length === 0
+            }
             onCancel={() => {
-              abortDeletionRef.current = true;
-              setShowDeleteAlert(false);
+              activeDeletion.current?.abort();
+              activeDeletion.current = null;
+              setDeleteRequest(null);
               setShowSelectModeActions(true);
             }}
             onConfirm={confirmDelete}

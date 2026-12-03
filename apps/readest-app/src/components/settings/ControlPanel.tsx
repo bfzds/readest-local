@@ -18,6 +18,7 @@ import { SettingsPanelPanelProp } from './SettingsDialog';
 import { annotationToolQuickActions } from '@/app/reader/components/annotator/AnnotationTools';
 import { applyPageTurnAttributes } from '@/app/reader/hooks/useCapturedTurn';
 import { isTauriAppPlatform } from '@/services/environment';
+import { isNativeAndroid } from '@/hooks/useAndroidBack';
 import {
   BoxedList,
   NavigationRow,
@@ -549,6 +550,22 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
       </BoxedList>
 
       <PageTurnerSettings />
+      {typeof window !== 'undefined' && isNativeAndroid() && (
+        <SettingsSwitchRow
+          label={_('Use Volume Keys')}
+          checked={viewSettings.volumeKeysToFlip}
+          onChange={() =>
+            saveViewSettings(
+              envConfig,
+              bookKey,
+              'volumeKeysToFlip',
+              !viewSettings.volumeKeysToFlip,
+              false,
+              false,
+            )
+          }
+        />
+      )}
 
       <BoxedList
         title={_('Annotation Tools')}

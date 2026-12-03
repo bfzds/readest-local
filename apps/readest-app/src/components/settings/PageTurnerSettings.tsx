@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
+import { isNativeAndroid } from '@/hooks/useAndroidBack';
+import { useDeviceControlStore } from '@/store/deviceStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { saveSysSettings } from '@/helpers/settings';
@@ -56,6 +58,9 @@ const PageTurnerSettings: React.FC = () => {
 
   useEffect(() => {
     if (!listening) return;
+    const nativeLearning = isNativeAndroid();
+    const { setKeyLearnMode } = useDeviceControlStore.getState();
+    if (nativeLearning) setKeyLearnMode(true);
 
     const onNativeKey = (msg: CustomEvent) => {
       const keyName = msg.detail?.keyName;
@@ -78,6 +83,7 @@ const PageTurnerSettings: React.FC = () => {
     timeoutRef.current = setTimeout(stopListening, LEARN_TIMEOUT_MS);
 
     return () => {
+      if (nativeLearning) setKeyLearnMode(false);
       eventDispatcher.off('native-key-down', onNativeKey);
       window.removeEventListener('keydown', onDomKey, true);
       if (timeoutRef.current) clearTimeout(timeoutRef.current);

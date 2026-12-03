@@ -3,8 +3,33 @@ import type { WatchedFolderRule } from '@/types/settings';
 
 export const getFilename = (fileOrUri: string) => {
   const isUri = /^(?:https?|content|file):\/\//i.test(fileOrUri);
-  const path = isUri ? decodeURI(fileOrUri.split('?', 1)[0]!) : fileOrUri;
+  let path = isUri ? fileOrUri.split('?', 1)[0]! : fileOrUri;
+  if (isUri) {
+    try {
+      path = decodeURI(path);
+    } catch {
+      // Some providers include literal percent signs in their URI.
+    }
+  }
   return path.replace(/\\/g, '/').split('/').pop()!;
+};
+
+export const getDocumentTreeName = (directory?: string): string | undefined => {
+  if (!directory?.startsWith('content://')) return undefined;
+  try {
+    const url = new URL(directory);
+    if (!url.pathname.startsWith('/tree/')) return undefined;
+    const label =
+      decodeURIComponent(url.hash.slice(1)) || decodeURIComponent(url.pathname.slice(6));
+    return (
+      label
+        .split(/[/\\:]/)
+        .filter(Boolean)
+        .pop() || url.hostname
+    );
+  } catch {
+    return undefined;
+  }
 };
 
 export const isInHiddenDir = (relativePath: string) =>

@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   router: { replace: vi.fn() },
   params: new URLSearchParams('groupBy=group'),
   openBook: vi.fn(),
+  deleteBook: vi.fn(async () => true),
 }));
 vi.mock('next/navigation', () => ({
   useRouter: () => fixture.router,
@@ -73,7 +74,7 @@ beforeEach(() => {
       isSelectNone={false}
       onScrollerRef={vi.fn()}
       handleImportBooks={vi.fn()}
-      handleBookDelete={vi.fn()}
+      handleBookDelete={fixture.deleteBook}
       handleBookPurge={vi.fn()}
       handleSetSelectMode={vi.fn()}
       handleShowDetailsBook={vi.fn()}
@@ -135,4 +136,18 @@ it('opens a book exactly once on a short cover tap', () => {
   fireEvent(cover, new PointerEvent('click', { pointerType: 'touch', bubbles: true }));
   expect(fixture.openBook).toHaveBeenCalledTimes(1);
   expect(write).not.toHaveBeenCalled();
+});
+
+it('keeps a touch deletion pending until the user explicitly confirms', async () => {
+  const remove = screen.getByRole('button', { name: 'Delete Group' });
+  fireEvent.click(remove);
+  fireEvent.pointerLeave(remove, { pointerType: 'touch' });
+  expect(fixture.deleteBook).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(fixture.deleteBook).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+  });
+  expect(fixture.deleteBook).toHaveBeenCalledExactlyOnceWith(books[1], false);
 });
