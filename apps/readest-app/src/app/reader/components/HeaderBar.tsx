@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { VscLibrary } from 'react-icons/vsc';
 import { MdOutlineMenu, MdEdit } from 'react-icons/md';
@@ -139,7 +140,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
   const isHeaderCompact = headerWidth > 0 && headerWidth < 350;
   const insets = window.innerWidth < 640 ? screenInsets : gridInsets;
   const isHeaderVisible = hoveredBookKey === bookKey || isDropdownOpen;
-  const isMobile = window.innerWidth < 640;
+  const isMobile = useNarrowViewport();
   const triggerHeight = viewSettings ? getHeaderTriggerHeight(gridInsets.top, viewSettings) : 0;
 
   useSpatialNavigation(headerRef, isHeaderVisible);
@@ -182,8 +183,9 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
         style={{ height: `${triggerHeight}px` }}
         onClick={() => setHoveredBookKey(bookKey)}
-        onMouseEnter={() => setHoveredBookKey(bookKey)}
-        onTouchStart={() => setHoveredBookKey(bookKey)}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse') setHoveredBookKey(bookKey);
+        }}
       />
       <div
         className={clsx(
@@ -215,8 +217,8 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
             : `${insets.top}px`,
         }}
         onFocus={() => setHoveredBookKey(bookKey)}
-        onMouseLeave={(e) => {
-          if (isMouseOutsideHeader(e.clientX, e.clientY)) {
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse' && isMouseOutsideHeader(e.clientX, e.clientY)) {
             setHoveredBookKey('');
           }
         }}

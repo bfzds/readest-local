@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 
 import HighlightColorsEditor from '@/components/settings/theme/HighlightColorsEditor';
+import TTSHighlightStyleEditor from '@/components/settings/theme/TTSHighlightStyleEditor';
 import { HIGHLIGHT_COLOR_HEX } from '@/services/constants';
 import type { DefaultHighlightColor, HighlightColor, UserHighlightColor } from '@/types/book';
 
@@ -69,6 +70,54 @@ const Harness: React.FC<{ initialUserColors: UserHighlightColor[] }> = ({ initia
   );
 };
 
+describe('custom color management', () => {
+  it('only deletes highlight colors in edit mode', () => {
+    render(
+      <Harness
+        initialUserColors={[
+          { hex: '#aabbcc', label: 'A' },
+          { hex: '#112233', label: 'B' },
+        ]}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Delete A' })).toBeNull();
+    expect(screen.queryByLabelText('Delete')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete A' }));
+    expect(screen.queryByRole('button', { name: 'A' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Delete B' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'B' })).toBeTruthy();
+  });
+
+  it('keeps selecting and deleting a read-aloud color independent', () => {
+    const select = vi.fn();
+    const change = vi.fn();
+    render(
+      <TTSHighlightStyleEditor
+        granularity='word'
+        style='highlight'
+        color='#112233'
+        customColors={['#aabbcc', '#112233']}
+        onColorChange={select}
+        onCustomColorsChange={change}
+        onGranularityChange={vi.fn()}
+        onStyleChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText('Delete')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '#aabbcc' }));
+    expect(select).toHaveBeenCalledWith('#aabbcc');
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete #aabbcc' }));
+    expect(change).toHaveBeenCalledWith(['#112233']);
+    expect(select).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Delete #112233' })).toBeNull();
+  });
+});
+
 describe('HighlightColorsEditor — user color HexColorPicker stability', () => {
   it('keeps the HexColorPicker mounted when the user-color hex updates (so drag is not interrupted)', () => {
     render(<Harness initialUserColors={[{ hex: '#aabbcc' }]} />);
@@ -80,12 +129,15 @@ describe('HighlightColorsEditor — user color HexColorPicker stability', () => 
     // user color we care about.
     const editColorButtons = screen.getAllByLabelText('Edit color');
     const userSwatch = editColorButtons[editColorButtons.length - 1]! as HTMLButtonElement;
-    expect(userSwatch.style.backgroundColor).toBe('rgb(170, 187, 204)');
+    expect((userSwatch.firstElementChild as HTMLElement).style.backgroundColor).toBe(
+      'rgb(170, 187, 204)',
+    );
 
     // Open the HexColorPicker for this user color.
     fireEvent.click(userSwatch);
 
     const picker = screen.getByTestId('mock-sketch-picker');
+    expect(picker.getAttribute('data-color')).toBe('#aabbcc');
     const initialMountId = picker.getAttribute('data-mount-id');
     expect(initialMountId).not.toBeNull();
 

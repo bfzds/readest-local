@@ -69,8 +69,11 @@ export async function saveLibraryBooks(
   books: Book[],
   options?: SaveLibraryBooksOptions,
 ): Promise<Book[]> {
+  // Paired-device rows are a view over a cached remote snapshot. Persisting
+  // them here would make them look like local books after a restart.
+  const localBooks = books.filter((book) => !book.lanSource);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const incoming = books.map(({ coverImageUrl, ...rest }) => rest);
+  const incoming = localBooks.map(({ coverImageUrl, ...rest }) => rest);
 
   // 返回实际写入的数据：replace 回写传入数组；routine save 返回 LWW 合并后
   // 的最终快照，供调用方以此为准提交内存（避免用未合并的旧快照覆盖新数据）。

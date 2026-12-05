@@ -114,6 +114,28 @@ pub struct GetSysFontsListResponse {
 pub struct InterceptKeysRequest {
     pub volume_keys: Option<bool>,
     pub back_key: Option<bool>,
+    pub page_turner_keys: Option<bool>,
+    pub learn_mode: Option<bool>,
+}
+
+#[cfg(test)]
+mod intercept_keys_tests {
+    use super::InterceptKeysRequest;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn preserves_partial_updates_across_the_mobile_bridge() {
+        let args: InterceptKeysRequest =
+            from_value(json!({"pageTurnerKeys": true, "learnMode": false})).unwrap();
+        let mobile = to_value(args).unwrap();
+        assert_eq!(mobile["pageTurnerKeys"], true);
+        assert_eq!(mobile["learnMode"], false);
+        assert!(mobile["volumeKeys"].is_null());
+        let legacy: InterceptKeysRequest = from_value(json!({"backKey": true})).unwrap();
+        assert_eq!(legacy.back_key, Some(true));
+        assert_eq!(legacy.page_turner_keys, None);
+        assert_eq!(legacy.learn_mode, None);
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -55,17 +55,33 @@ export const usePullToRefresh = (
       const el = ref.current;
       if (!el) return;
 
-      if (el.scrollTop > 0) return;
+      if (isLoading) return;
+      activeTouchCleanup?.();
+      if (el.scrollTop > 0 || startEvent.touches.length !== 1) return;
 
       const initialX = startEvent.touches[0]!.clientX;
       const initialY = startEvent.touches[0]!.clientY;
 
       el.addEventListener('touchmove', handleTouchMove, { passive: true });
       el.addEventListener('touchend', handleTouchEnd);
-      activeTouchCleanup = () => {
+      el.addEventListener('touchcancel', cancelPull);
+      function removeListeners() {
+        if (!el) return;
         el.removeEventListener('touchmove', handleTouchMove);
         el.removeEventListener('touchend', handleTouchEnd);
-      };
+        el.removeEventListener('touchcancel', cancelPull);
+        activeTouchCleanup = null;
+      }
+      function cancelPull() {
+        removeListeners();
+        if (!el) return;
+        if (el.parentElement) hideLoadingSpinner(el.parentElement);
+        for (const wrapper of getWrappers(el)) {
+          wrapper.style.transform = '';
+          wrapper.style.transition = '';
+        }
+      }
+      activeTouchCleanup = cancelPull;
 
       function handleTouchMove(moveEvent: TouchEvent) {
         if (moveEvent.defaultPrevented) {
@@ -131,7 +147,7 @@ export const usePullToRefresh = (
         loadingSpinner.style.opacity = opacity.toString();
       }
 
-      function hideLoadingSpinner(el: HTMLDivElement) {
+      function hideLoadingSpinner(el: HTMLElement) {
         const loadingSpinner = el.querySelector('.pull-refresh-loading');
         if (loadingSpinner) {
           loadingSpinner.remove();
@@ -148,9 +164,7 @@ export const usePullToRefresh = (
         const y = endEvent.changedTouches[0]!.clientY;
         const dy = y - initialY;
 
-        el.removeEventListener('touchmove', handleTouchMove);
-        el.removeEventListener('touchend', handleTouchEnd);
-        activeTouchCleanup = null;
+        removeListeners();
 
         const isStage2 = onTriggerStage2 && dy > TRIGGER_THRESHOLD_STAGE2;
         const isStage1 = dy > TRIGGER_THRESHOLD_STAGE1;

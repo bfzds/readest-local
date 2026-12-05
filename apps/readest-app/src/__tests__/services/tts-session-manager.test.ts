@@ -95,6 +95,11 @@ describe('getBookHashFromKey', () => {
   test('extracts the hash prefix from an ephemeral bookKey', () => {
     expect(getBookHashFromKey('c9f7c5aa-1a2b3c')).toBe('c9f7c5aa');
   });
+
+  test('keeps a paired-device hash intact', () => {
+    const hash = 'lan:00000000-0000-4000-8000-000000000001:sample-part-two';
+    expect(getBookHashFromKey(`view:${hash}-abc1234`)).toBe(hash);
+  });
 });
 
 describe('TTSSessionManager', () => {

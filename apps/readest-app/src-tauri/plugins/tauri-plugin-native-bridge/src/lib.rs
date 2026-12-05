@@ -55,6 +55,8 @@ impl<R: Runtime> Default for DirectoryCallbackState<R> {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("native-bridge")
         .invoke_handler(tauri::generate_handler![
+            commands::set_lan_host_active,
+            commands::lan_power_access,
             commands::auth_with_safari,
             commands::auth_with_custom_tab,
             commands::copy_uri_to_path,

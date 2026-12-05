@@ -122,18 +122,24 @@ describe('ProgressBar scrub gesture', () => {
   // buttons). buttons mirrors real pointer events: 1 while the primary
   // button is held (down/move), 0 once released (up) — the scrub activation
   // checks it to reject hover-driven "drags".
-  const pointerEvent = (type: string, x: number, y = 0) =>
-    new MouseEvent(type, {
-      bubbles: true,
-      clientX: x,
-      clientY: y,
-      button: 0,
-      buttons: type === 'pointerup' ? 0 : 1,
-    });
+  const pointerEvent = (type: string, x: number, y = 0, pointerType = 'mouse', pointerId = 1) =>
+    Object.assign(
+      new MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        clientY: y,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+      }),
+      { pointerType, pointerId },
+    );
 
   // A bare hover move: no button held.
   const hoverMove = (x: number) =>
-    new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 0, button: 0, buttons: 0 });
+    Object.assign(
+      new MouseEvent('pointermove', { bubbles: true, clientX: x, button: 0, buttons: 0 }),
+      { pointerId: 1 },
+    );
 
   // Dispatch inside act() so state updates from the handlers (the bubble)
   // commit synchronously before assertions.
@@ -205,21 +211,54 @@ describe('ProgressBar scrub gesture', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('leaves the tablet footer read-only during a system-edge drag', () => {
+  it.each([
+    'Android',
+    'iPad',
+  ])('allows only the touch handle to start a scrub on %s', (platform) => {
     vi.stubGlobal('screen', { width: 1219, height: 813 });
-    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android');
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(platform);
     try {
       viewState.view = { goToFraction };
       const strip = renderStrip();
-      expect(screen.queryByTestId('progress-track')).toBeNull();
       expect(screen.getByTestId('progress-section-label')).toBeTruthy();
-      fire(strip, pointerEvent('pointerdown', 100));
-      fire(window, pointerEvent('pointermove', 800));
-      fire(window, pointerEvent('pointerup', 800));
+      fire(strip, pointerEvent('pointerdown', 100, 0, 'touch'));
+      fire(window, pointerEvent('pointermove', 800, 0, 'touch'));
+      fire(window, pointerEvent('pointerup', 800, 0, 'touch'));
       expect(goToFraction).not.toHaveBeenCalled();
+      const handle = screen.getByTestId('progress-handle');
+      fire(handle, pointerEvent('pointerdown', 10, 0, 'touch'));
+      fire(window, pointerEvent('pointermove', 800, 0, 'touch'));
+      expect(goToFraction).toHaveBeenLastCalledWith(0.8);
+      fire(window, pointerEvent('pointercancel', 100, 0, 'touch', 2));
+      expect(screen.getByRole('status')).toBeTruthy();
+      fire(window, pointerEvent('pointercancel', 800, 0, 'touch'));
+      vi.runAllTimers();
+      expect(goToFraction).toHaveBeenLastCalledWith(0);
+      expect(screen.queryByRole('status')).toBeNull();
+      fire(strip, pointerEvent('pointerdown', 200, 0, 'pen'));
+      fire(window, pointerEvent('pointermove', 600, 0, 'pen'));
+      fire(window, pointerEvent('pointerup', 600, 0, 'pen'));
+      expect(goToFraction).toHaveBeenLastCalledWith(0.6);
     } finally {
       vi.unstubAllGlobals();
       ua.mockRestore();
+    }
+  });
+
+  it('commits a touch drag from the right-hand end of an RTL track', () => {
+    viewState.view = { goToFraction };
+    readerStoreState.getViewSettings = () => ({ ...defaultViewSettings(), rtl: true });
+    try {
+      renderStrip();
+      const handle = screen.getByTestId('progress-handle');
+      expect(handle.style.getPropertyValue('--progress-x')).toBe('99%');
+      fire(handle, pointerEvent('pointerdown', 990, 0, 'touch'));
+      fire(window, pointerEvent('pointermove', 300, 0, 'touch'));
+      fire(window, pointerEvent('pointerup', 250, 0, 'touch'));
+      expect(goToFraction).toHaveBeenLastCalledWith(0.75);
+      expect(screen.queryByRole('status')).toBeNull();
+    } finally {
+      readerStoreState.getViewSettings = defaultViewSettings;
     }
   });
 
@@ -231,7 +270,7 @@ describe('ProgressBar scrub gesture', () => {
     fire(window, new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     // leading scrub call + the restore call
     expect(goToFraction).toHaveBeenCalledTimes(2);
-    expect(goToFraction).toHaveBeenLastCalledWith(0.01);
+    expect(goToFraction).toHaveBeenLastCalledWith(0);
     expect(screen.queryByRole('status')).toBeNull();
     fire(window, pointerEvent('pointerup', 900));
     expect(goToFraction).toHaveBeenCalledTimes(2);

@@ -50,10 +50,6 @@ vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (text: string) => text,
 }));
 
-vi.mock('@/app/library/hooks/useOpenBook', () => ({
-  useOpenBook: () => ({ openBook: vi.fn() }),
-}));
-
 vi.mock('@/app/library/components/BookItem', () => ({
   default: () => null,
 }));
@@ -81,6 +77,7 @@ const renderItem = (overrides: Partial<React.ComponentProps<typeof BookshelfItem
     coverFit: 'crop' as const,
     isSelectMode: false,
     itemSelected: false,
+    openBook: vi.fn().mockResolvedValue(undefined),
     transferProgress: null,
     setLoading: vi.fn(),
     toggleSelection: vi.fn(),

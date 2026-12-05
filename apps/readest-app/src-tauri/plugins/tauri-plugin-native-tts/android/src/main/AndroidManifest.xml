@@ -1,8 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <queries>
     <intent>
       <action android:name="android.intent.action.TTS_SERVICE" />
     </intent>
   </queries>
+  <application>
+    <provider android:name="com.readest.native_tts.MediaArtworkProvider"
+        android:authorities="${applicationId}.mediaartwork"
+        android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/tts_artwork_paths" />
+    </provider>
+    <service android:name="com.readest.native_tts.MediaPlaybackService"
+        android:foregroundServiceType="mediaPlayback" android:exported="true"
+        android:permission="android.permission.MEDIA_CONTENT_CONTROL">
+      <intent-filter>
+        <action android:name="android.media.browse.MediaBrowserService" />
+        <action android:name="android.intent.action.MEDIA_BUTTON" />
+      </intent-filter>
+    </service>
+    <receiver android:name="androidx.media.session.MediaButtonReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.MEDIA_BUTTON" />
+      </intent-filter>
+    </receiver>
+  </application>
 </manifest>

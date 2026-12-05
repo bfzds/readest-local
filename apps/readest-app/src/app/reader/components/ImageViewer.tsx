@@ -57,6 +57,8 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   // chrome — so tapping the image is what gets it off the artwork.
   const [showCaption, setShowCaption] = useState(true);
   const lastTouchDistance = useRef<number>(0);
+  const pinchTransform = useRef({ scale: 1, position: { x: 0, y: 0 } });
+  const pinchFrame = useRef<number | null>(null);
   const dragStart = useRef({ x: 0, y: 0 });
   const wasDragging = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -211,6 +213,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     }, 0);
 
     return () => {
+      if (pinchFrame.current !== null) cancelAnimationFrame(pinchFrame.current);
       if (zoomLabelTimeoutRef.current) {
         clearTimeout(zoomLabelTimeoutRef.current);
       }
@@ -315,6 +318,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       const touch1 = touches[0];
       const touch2 = touches[1];
       if (!touch1 || !touch2) return;
+      pinchTransform.current = { scale, position };
       lastTouchDistance.current = Math.hypot(
         touch1.clientX - touch2.clientX,
         touch1.clientY - touch2.clientY,
@@ -351,42 +355,42 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         touch1.clientX - touch2.clientX,
         touch1.clientY - touch2.clientY,
       );
-      const distanceChange = currentDistance / lastTouchDistance.current;
-
-      requestAnimationFrame(() => {
-        const newScale = Math.min(Math.max(scale * distanceChange, MIN_SCALE), maxScale);
-
-        if (newScale <= 1) {
-          setPosition({ x: 0, y: 0 });
-          setScale(newScale);
+      const previousDistance = lastTouchDistance.current;
+      lastTouchDistance.current = currentDistance;
+      if (!previousDistance || !currentDistance) return;
+      const previous = pinchTransform.current;
+      const newScale = Math.min(
+        Math.max((previous.scale * currentDistance) / previousDistance, MIN_SCALE),
+        maxScale,
+      );
+      const touchX = (touch1.clientX + touch2.clientX) / 2 - rect.left - rect.width / 2;
+      const touchY = (touch1.clientY + touch2.clientY) / 2 - rect.top - rect.height / 2;
+      const newPosition =
+        newScale <= 1
+          ? { x: 0, y: 0 }
+          : getZoomedOffset(touchX, touchY, previous.scale, newScale, previous.position);
+      pinchTransform.current = { scale: newScale, position: newPosition };
+      if (pinchFrame.current === null) {
+        pinchFrame.current = requestAnimationFrame(() => {
+          pinchFrame.current = null;
+          setPosition(pinchTransform.current.position);
+          setScale(pinchTransform.current.scale);
           hideZoomLabelAfterDelay();
-          return;
-        }
-
-        // Touch position relative to the container element
-        const touchX = (touch1.clientX + touch2.clientX) / 2 - rect.left - rect.width / 2;
-        const touchY = (touch1.clientY + touch2.clientY) / 2 - rect.top - rect.height / 2;
-
-        setPosition((prevPos) => {
-          return getZoomedOffset(touchX, touchY, scale, newScale, prevPos);
         });
-
-        setScale(newScale);
-
-        lastTouchDistance.current = currentDistance;
-        hideZoomLabelAfterDelay();
-      });
+      }
     }
   };
 
   const onTouchEnd = (e: React.TouchEvent) => {
     const touches = e.touches;
+    const anchor = lastTouchDistance.current ? pinchTransform.current.position : position;
+    lastTouchDistance.current = 0;
     if (touches.length === 1) {
       const touch = touches[0];
       if (!touch) return;
       dragStart.current = {
-        x: touch.clientX - position.x,
-        y: touch.clientY - position.y,
+        x: touch.clientX - anchor.x,
+        y: touch.clientY - anchor.y,
       };
     }
     if (touches.length === 0) {
@@ -501,6 +505,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       onTouchMove={onTouchMove}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
     >
       <div
         role='button'

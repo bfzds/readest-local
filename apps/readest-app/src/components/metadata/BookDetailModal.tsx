@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { Book } from '@/types/book';
 import { getBookWithUpdatedMetadata } from '@/utils/book';
@@ -45,6 +45,14 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
   // save, so the details view tracks the saved book locally to refresh its
   // cover/title/author immediately (otherwise it shows the stale prop).
   const [displayBook, setDisplayBook] = useState<Book>(book);
+  const coverPreviews = useRef(new Set<string>());
+  useEffect(() => {
+    const previews = coverPreviews.current;
+    return () => {
+      for (const url of previews) URL.revokeObjectURL(url);
+      previews.clear();
+    };
+  }, [book.hash, isOpen]);
 
   // Initialize metadata edit hook
   const {
@@ -185,7 +193,12 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
                 fieldSources={fieldSources}
                 lockedFields={lockedFields}
                 fieldErrors={fieldErrors}
-                onFieldChange={handleFieldChange}
+                onFieldChange={(field, value) => {
+                  if (field === 'coverImageUrl' && value?.startsWith('blob:')) {
+                    coverPreviews.current.add(value);
+                  }
+                  handleFieldChange(field, value);
+                }}
                 onToggleFieldLock={handleToggleFieldLock}
                 onLockAll={handleLockAll}
                 onUnlockAll={handleUnlockAll}

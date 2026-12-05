@@ -23,7 +23,7 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   const { appService } = useEnv();
   // Progress lives in readerProgressStore, not readerStore.viewStates.
   const progress = useBookProgress(bookKey);
-  // booksData is keyed by book id = bookKey.split('-')[0].
+  // booksData is keyed by the full book hash; LAN view keys have their own prefix.
   const getBookData = useBookDataStore((s) => s.getBookData);
   const coreRef = useRef(new TrackerCore(DEFAULT_STATS_TRACKING_CONFIG));
   const dbRef = useRef<StatisticsDb | null>(null);

@@ -1,15 +1,20 @@
 import type { AppService } from '@/types/system';
 import type { SelectedFile } from '@/hooks/useFileSelector';
-import type { BookConfig } from '@/types/book';
+import type { Book, BookConfig } from '@/types/book';
+import { getCoverFilename } from '@/utils/book';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
-import { useReaderStore } from '@/store/readerStore';
-import { getAllWindows } from '@tauri-apps/api/window';
 import { RemoteFile, type ClosableFile } from '@/utils/file';
 import { isContentURI, isFileURI, isValidURL } from '@/utils/misc';
 import { withBookProgressLock } from '@/services/bookProgressLock';
 import { CHUNK, decodeBytes, encodeBytes, Link, RequestError, type Handler } from './connection';
+import {
+  chooseReadingPosition,
+  compareReadingPositions,
+  positionFromConfig,
+  type ReadingPosition,
+} from './position';
 
 export interface Entry {
   id: string;
@@ -17,12 +22,18 @@ export interface Entry {
   author: string;
   format: string;
   group?: string;
+  groupId?: string;
+  shelfIndex?: number;
+  progress?: Book['progress'];
+  readingStatus?: Book['readingStatus'];
+  updatedAt?: number;
+  createdAt?: number;
+  thumbnail?: boolean;
+  readingPositionUpdatedAt?: number;
+  readingPositionDeviceId?: string;
+  readingPositionTieBreaker?: string;
 }
-export interface Position {
-  location: string;
-  fraction: number;
-  revision: string;
-}
+export type Position = ReadingPosition;
 const MAX_UPLOAD = 128 * 1024 * 1024;
 const UPLOAD_IDLE_MS = 90_000;
 const PAGE_SIZE = 8;
@@ -42,6 +53,8 @@ const uploadFormats = [
 export const LAN_BOOK_ACCEPT_FORMATS = uploadFormats.map((extension) => `.${extension}`).join(',');
 export const UPLOAD_TOO_LARGE = 'Each book can be up to 128 MiB';
 export const POSITION_CHANGED = 'Reading position changed on another device';
+// Kept for API compatibility with the old standalone LAN reader. New clients
+// never reject a save merely because the host has the book open.
 export const HOST_READING = 'Close the book on the host before syncing progress';
 let reservedBytes = 0;
 let writes = Promise.resolve();
@@ -57,11 +70,21 @@ function textField(value: unknown, max: number) {
   if (typeof value !== 'string' || value.length > max) throw new RequestError('Invalid value');
   return value;
 }
-const positionOf = (config: BookConfig): Position => ({
-  location: config.location ?? '',
-  revision: `${config.updatedAt}:${config.location ?? ''}`,
-  fraction: config.progress?.[1] ? Math.min(1, config.progress[0] / config.progress[1]) : 0,
-});
+const positionOf = (config: BookConfig): Position => positionFromConfig(config);
+
+function overlayPosition(config: BookConfig, position: ReadingPosition): BookConfig {
+  return {
+    ...config,
+    location: position.location || config.location,
+    progress:
+      position.page !== undefined && position.total !== undefined
+        ? [position.page, position.total]
+        : config.progress,
+    readingPositionUpdatedAt: position.updatedAt,
+    readingPositionDeviceId: position.deviceId,
+    readingPositionTieBreaker: position.tieBreaker,
+  };
+}
 
 export function serveLibrary(service: AppService): Handler {
   let upload: { name: string; size: number; parts: ArrayBuffer[]; length: number } | undefined;
@@ -94,27 +117,51 @@ export function serveLibrary(service: AppService): Handler {
       if (opened?.id === args['id']) closeFile();
       return true;
     }
+    if (op === 'time') return Date.now();
     const library = useLibraryStore.getState();
     if (!library.libraryLoaded) throw new RequestError('Library is loading');
     if (op === 'list') {
       const offset = Number(args['offset']);
       if (!Number.isSafeInteger(offset) || offset < 0) throw new RequestError('Invalid offset');
-      return library.visibleLibrary.slice(offset, offset + PAGE_SIZE).map(
-        (b): Entry => ({
-          id: b.hash,
-          title: b.title.slice(0, 240),
-          author: b.author.slice(0, 240),
-          format: b.format,
-          group: b.groupName?.slice(0, 160),
-        }),
-      );
+      return library
+        .getLocalVisibleLibrary()
+        .slice(offset, offset + PAGE_SIZE)
+        .map(
+          (b): Entry => ({
+            id: b.hash,
+            title: b.title.slice(0, 240),
+            author: b.author.slice(0, 240),
+            format: b.format,
+            group: b.groupName?.slice(0, 160),
+            groupId: b.groupId,
+            shelfIndex: b.shelfIndex,
+            progress: b.progress,
+            readingStatus: b.readingStatus,
+            updatedAt: b.updatedAt,
+            createdAt: b.createdAt,
+            thumbnail: Boolean(b.coverImageUrl || b.coverHash || b.metadata?.coverImageUrl),
+            readingPositionUpdatedAt: b.readingPositionUpdatedAt,
+            readingPositionDeviceId: b.readingPositionDeviceId,
+            readingPositionTieBreaker: b.readingPositionTieBreaker,
+          }),
+        );
     }
     if (op === 'groups') {
       const offset = args['offset'];
       if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
         throw new RequestError('Invalid offset');
+      const localNames = new Set<string>(library.persistentGroupNames ?? []);
+      for (const book of library.localLibrary) {
+        if (!book.groupName || book.deletedAt) continue;
+        let name = '';
+        for (const segment of book.groupName.split('/')) {
+          name = name ? `${name}/${segment}` : segment;
+          localNames.add(name);
+        }
+      }
       return library
         .getGroups()
+        .filter((group) => localNames.has(group.name))
         .slice(offset, offset + PAGE_SIZE)
         .map(({ id, name }) => ({ id, name }));
     }
@@ -160,7 +207,7 @@ export function serveLibrary(service: AppService): Handler {
           if (disposed) throw new RequestError('Disconnected');
           const file = new File(completed.parts, completed.name);
           completed.parts = [];
-          const rows = [...useLibraryStore.getState().library];
+          const rows = [...useLibraryStore.getState().localLibrary];
           const book = await service.importBook(file, rows);
           if (!book) throw new RequestError('Import failed');
           const persisted = (await service.saveLibraryBooks([book])).find(
@@ -182,13 +229,37 @@ export function serveLibrary(service: AppService): Handler {
       }
     }
     const id = textField(args['id'], 128);
-    const book = library.getBookByHash(id);
+    const book = library.getLocalBookByHash(id);
     if (!book || book.deletedAt) throw new RequestError('Book unavailable');
+    if (op === 'cover') {
+      const path = getCoverFilename(book);
+      if (!(await service.exists(path, 'Books'))) return null;
+      const file = (await service.openFile(path, 'Books')) as ClosableFile;
+      try {
+        if (file.size > 16 * 1024 * 1024) return null;
+        const bitmap = await createImageBitmap(new Blob([await file.arrayBuffer()]));
+        try {
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, 176 / Math.max(bitmap.width, bitmap.height));
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          const image = canvas.toDataURL('image/jpeg', 0.64);
+          return image.length <= 15000 ? image : null;
+        } finally {
+          bitmap.close();
+        }
+      } finally {
+        await file.close?.();
+      }
+    }
     if (op === 'rename' || op === 'move' || op === 'remove')
       return serialize(async () => {
         if (disposed) throw new RequestError('Disconnected');
         const store = useLibraryStore.getState();
-        const latest = store.getBookByHash(id);
+        const latest = store.getLocalBookByHash(id);
         if (!latest || latest.deletedAt) throw new RequestError('Book unavailable');
         const now = Date.now();
         const edited = { ...latest, updatedAt: now };
@@ -258,67 +329,83 @@ export function serveLibrary(service: AppService): Handler {
         throw new RequestError('Invalid range');
       return encodeBytes(new Uint8Array(await opened.file.slice(start, end).arrayBuffer()));
     }
-    if (op === 'position' || op === 'savePosition')
+    if (op === 'position' || op === 'savePosition' || op === 'syncPosition')
       return serialize(() =>
         withBookProgressLock(id, async () => {
           if (disposed) throw new RequestError('Disconnected');
           const settings = useSettingsStore.getState().settings;
-          const latest = useLibraryStore.getState().getBookByHash(id);
+          const latest = useLibraryStore.getState().getLocalBookByHash(id);
           if (!latest || latest.deletedAt) throw new RequestError('Book unavailable');
-          const config = await service.loadBookConfig(latest, settings);
-          const position = positionOf(config);
-          if (op === 'position') return position;
-          if (args['revision'] !== position.revision) throw new RequestError(POSITION_CHANGED);
-          const location = textField(args['location'], 4096);
-          const page = args['page'],
-            total = args['total'];
-          if (
-            !location ||
-            typeof page !== 'number' ||
-            typeof total !== 'number' ||
-            !Number.isSafeInteger(page) ||
-            !Number.isSafeInteger(total) ||
-            page < 1 ||
-            page > total
-          )
-            throw new RequestError('Invalid position');
-          if (
-            location === position.location &&
-            config.progress?.[0] === page &&
-            config.progress?.[1] === total
-          )
-            return position;
-          const localWindowOpen =
-            service.hasWindow &&
-            (
-              await Promise.all(
-                (
-                  await getAllWindows()
-                )
-                  .filter((window) => window.label.startsWith('reader'))
-                  .map((window) => window.isVisible()),
-              )
-            ).some(Boolean);
-          if (
-            localWindowOpen ||
-            useReaderStore.getState().bookKeys.some((key) => key.split('-')[0] === id)
-          )
-            throw new RequestError(HOST_READING);
+          const diskConfig = await service.loadBookConfig(latest, settings);
+          const memoryConfig = useBookDataStore.getState().getConfig(id);
+          const diskPosition = positionOf(diskConfig);
+          const memoryPosition = memoryConfig ? positionFromConfig(memoryConfig) : undefined;
+          const current = chooseReadingPosition(diskPosition, memoryPosition)!;
+          if (op === 'position') return current;
+
+          const location =
+            typeof args['location'] === 'string' ? args['location'].slice(0, 4096) : '';
+          const updatedAt = Number(args['updatedAt']);
+          const page = Number(args['page']);
+          const total = Number(args['total']);
+          const hasIncoming =
+            !!location &&
+            Number.isFinite(updatedAt) &&
+            updatedAt > 0 &&
+            Number.isSafeInteger(page) &&
+            Number.isSafeInteger(total) &&
+            page >= 1 &&
+            total >= page;
+          // Legacy savePosition callers did not send a reading timestamp. New
+          // clients always use syncPosition; keeping the alias avoids treating
+          // an in-flight old request as a corrupt position.
+          if (!hasIncoming && op !== 'savePosition') return current;
+          const incoming: ReadingPosition | undefined = hasIncoming
+            ? {
+                location,
+                fraction: Math.max(0, Math.min(1, page / total)),
+                page,
+                total,
+                updatedAt,
+                deviceId:
+                  typeof args['deviceId'] === 'string' ? args['deviceId'].slice(0, 128) : '',
+                tieBreaker:
+                  typeof args['tieBreaker'] === 'string' ? args['tieBreaker'].slice(0, 128) : '',
+                revision: '',
+              }
+            : undefined;
+          if (!incoming) return current;
           if (disposed) throw new RequestError('Disconnected');
-          const progress: [number, number] = [page, total];
-          const next = {
-            ...config,
-            location,
-            updatedAt: Math.max(Date.now(), config.updatedAt + 1 || 0),
-            progress,
-          };
+          const winner = chooseReadingPosition(current, incoming)!;
+          if (compareReadingPositions(current, incoming) >= 0) return current;
+          const next = overlayPosition(diskConfig, winner);
           await service.saveBookConfig(latest, next, settings);
           if (useBookDataStore.getState().getConfig(id))
-            useBookDataStore
-              .getState()
-              .setConfig(id, { location, progress, updatedAt: next.updatedAt });
-          await service.saveLibraryBooks([{ ...latest, progress, updatedAt: next.updatedAt }]);
-          useLibraryStore.getState().updateBookProgress(id, progress, latest.readingStatus);
+            useBookDataStore.getState().setConfig(id, {
+              location: next.location,
+              progress: next.progress,
+              readingPositionUpdatedAt: next.readingPositionUpdatedAt,
+              readingPositionDeviceId: next.readingPositionDeviceId,
+              readingPositionTieBreaker: next.readingPositionTieBreaker,
+            });
+          await service.saveLibraryBooks([
+            {
+              ...latest,
+              progress: next.progress,
+              updatedAt: Date.now(),
+              readingPositionUpdatedAt: next.readingPositionUpdatedAt,
+              readingPositionDeviceId: next.readingPositionDeviceId,
+              readingPositionTieBreaker: next.readingPositionTieBreaker,
+            },
+          ]);
+          useLibraryStore
+            .getState()
+            .updateBookProgress(
+              id,
+              next.progress ?? [1, 1],
+              latest.readingStatus,
+              next.readingPositionUpdatedAt,
+            );
           return positionOf(next);
         }),
       );
@@ -399,13 +486,22 @@ export async function openRemoteBook(link: Link, entry: Entry): Promise<RemoteFi
     override async fetchRangePart(start: number, end: number) {
       end = Math.min(size - 1, end);
       const bytes = new Uint8Array(Math.max(0, end - start + 1));
-      for (let i = start; i <= end; i += CHUNK) {
-        const stop = Math.min(end + 1, i + CHUNK);
+      const readChunk = async (offset: number) => {
+        const stop = Math.min(end + 1, offset + CHUNK);
         const part = decodeBytes(
-          await link.request<string>('read', { id: entry.id, start: i, end: stop }),
+          await link.request<string>('read', { id: entry.id, start: offset, end: stop }),
         );
-        if (part.length !== stop - i) throw new Error('Incomplete range');
-        bytes.set(part, i - start);
+        if (part.length !== stop - offset) throw new Error('Incomplete range');
+        bytes.set(part, offset - start);
+      };
+      // Overlap round trips without queueing the rest of a large chapter on the tablet.
+      for (let offset = start; offset <= end; ) {
+        const batch: Promise<void>[] = [];
+        while (offset <= end && batch.length < 4) {
+          batch.push(readChunk(offset));
+          offset += CHUNK;
+        }
+        await Promise.all(batch);
       }
       return bytes.buffer;
     }

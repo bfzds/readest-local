@@ -200,7 +200,9 @@ export const usePagination = (
   // handlers themselves re-read via getState() to avoid stale closures.
   const hardwarePageTurner = useSettingsStore((s) => s.settings.hardwarePageTurner);
   const [ttsPlaying, setTtsPlaying] = useState(
-    () => ttsSessionManager.getPlaybackState() === 'playing',
+    () =>
+      ttsSessionManager.getPlaybackState() === 'playing' &&
+      ttsSessionManager.getActiveSession()?.bookKey === bookKey,
   );
   const activeBook = useSidebarStore((s) => s.sideBarBookKey) === bookKey;
   const useVolumeKeys =
@@ -429,13 +431,17 @@ export const usePagination = (
   useEffect(() => {
     const handlePlaybackState = (event: Event) => {
       const detail = (event as CustomEvent).detail as { bookKey?: string; state?: string };
-      setTtsPlaying(detail?.state === 'playing');
+      if (detail?.bookKey === bookKey) setTtsPlaying(detail.state === 'playing');
     };
+    setTtsPlaying(
+      ttsSessionManager.getPlaybackState() === 'playing' &&
+        ttsSessionManager.getActiveSession()?.bookKey === bookKey,
+    );
     eventDispatcher.on('tts-playback-state', handlePlaybackState);
     return () => {
       eventDispatcher.off('tts-playback-state', handlePlaybackState);
     };
-  }, []);
+  }, [bookKey]);
 
   useEffect(() => {
     if (!useVolumeKeys || !isNativeAndroid()) return;

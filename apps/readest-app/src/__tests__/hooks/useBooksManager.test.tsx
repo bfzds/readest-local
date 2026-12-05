@@ -88,10 +88,12 @@ vi.mock('@/utils/nav', () => ({ navigateToReader: vi.fn() }));
 import useBooksManager from '@/app/reader/hooks/useBooksManager';
 import { setPendingTTSAutoplay } from '@/utils/ttsAutoplay';
 import { useBookDataStore } from '@/store/bookDataStore';
+import { finishOpening, finishOpeningView, useBookOpening } from '@/store/bookOpening';
 
 describe('useBooksManager open-failure handling', () => {
   afterEach(() => {
     cleanup();
+    finishOpening(useBookOpening.getState().opening);
     vi.clearAllMocks();
     h.getViewMock.mockReset();
     h.bookKeys = [];
@@ -141,6 +143,26 @@ describe('useBooksManager open-failure handling', () => {
 
     expect(dispatchSpy).toHaveBeenCalledWith('tts-speak', { bookKey: 'hash1-abc' });
     dispatchSpy.mockRestore();
+  });
+
+  it('resumes the original click deadline when a hidden window reopens its unfinished view', async () => {
+    h.bookKeys = ['sample-old'];
+    h.viewStates = { 'sample-old': { inited: false, view: {} } };
+    renderHook(() => useBooksManager());
+    const start = Date.now() - 600;
+    await act(async () => {
+      await eventDispatcher.dispatch('open-book-in-reader', {
+        bookHash: 'sample',
+        openingAt: String(start),
+      });
+    });
+    expect(useBookOpening.getState()).toMatchObject({
+      opening: { hash: 'sample', bookKey: 'sample-old', startedAt: start },
+      visible: true,
+    });
+    expect(h.initViewStateMock).not.toHaveBeenCalled();
+    finishOpeningView('sample-old');
+    expect(useBookOpening.getState().visible).toBe(false);
   });
 
   it('mouse nav back steps through the session read history', async () => {
@@ -333,6 +355,7 @@ describe('useBooksManager open-failure handling', () => {
   // "排队中的切书是否提前执行"。
   it('serializes rapid side-key switches: the next switch waits for the in-flight initViewState', async () => {
     h.bookKeys = ['book1-abc'];
+    h.viewStates = { 'book1-abc': { inited: true, view: {} } };
     h.bookDataMap = {
       book1: { hash: 'book1' },
       book2: { hash: 'book2' },

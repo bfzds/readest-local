@@ -16,7 +16,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { UnlistenFn, emitTo, listen } from '@tauri-apps/api/event';
 import { tauriHandleOnCloseWindow } from '@/utils/window';
 import { isTauriAppPlatform } from '@/services/environment';
-import { uniqueId } from '@/utils/misc';
+import { lockScreenOrientation } from '@/utils/bridge';
+import { getBookHashFromKey, makeBookKey } from '@/utils/bookKey';
 import { throttle } from '@/utils/throttle';
 import { eventDispatcher } from '@/utils/event';
 import {
@@ -29,7 +30,13 @@ import { BookDetailModal } from '@/components/metadata';
 
 import useBooksManager from '../hooks/useBooksManager';
 import useBookShortcuts from '../hooks/useBookShortcuts';
-import Spinner from '@/components/Spinner';
+import {
+  beginOpening,
+  finishOpening,
+  finishOpeningView,
+  takeOpeningTimeFromUrl,
+  useBookOpening,
+} from '@/store/bookOpening';
 import SideBar from './sidebar/SideBar';
 import Notebook from './notebook/Notebook';
 import BooksGrid from './BooksGrid';
@@ -49,27 +56,24 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   const { isSettingsDialogOpen, settingsDialogBookKey } = useSettingsStore();
   const [showDetailsBook, setShowDetailsBook] = useState<Book | null>(null);
   const isInitiating = useRef(false);
-  const [loading, setLoading] = useState(false);
-  const [errorLoading, setErrorLoading] = useState(false);
-
-  // When the book data is not ready yet, show the spinner only after a short
-  // grace period (avoid flashing it for a fast load). This used to live in the
-  // render body as a bare setTimeout — re-queued on every render and running
-  // setState after unmount on close.
-  const firstBookData = bookKeys?.[0] ? getBookData(bookKeys[0]) : undefined;
   const firstViewSettings = bookKeys?.[0] ? getViewSettings(bookKeys[0]) : undefined;
-  const isBookDataMissing =
-    !bookKeys ||
-    bookKeys.length === 0 ||
-    !firstBookData ||
-    !firstBookData.book ||
-    !firstBookData.bookDoc ||
-    !firstViewSettings;
+  const screenOrientation =
+    (sideBarBookKey && getViewSettings(sideBarBookKey)?.screenOrientation) ||
+    firstViewSettings?.screenOrientation;
   useEffect(() => {
-    if (!isBookDataMissing) return;
-    const timer = setTimeout(() => setLoading(true), 200);
-    return () => clearTimeout(timer);
-  }, [isBookDataMissing]);
+    if (!appService?.hasOrientationLock || !screenOrientation) return;
+    void lockScreenOrientation({ orientation: screenOrientation }).catch((error) =>
+      console.warn('Could not set screen orientation', error),
+    );
+  }, [appService, screenOrientation]);
+  useEffect(() => {
+    if (!appService?.hasOrientationLock) return;
+    return () => {
+      void lockScreenOrientation({ orientation: 'auto' }).catch((error) =>
+        console.warn('Could not restore screen orientation', error),
+      );
+    };
+  }, [appService]);
 
   useBookShortcuts({ sideBarBookKey, bookKeys });
   useGamepad();
@@ -83,17 +87,24 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     const initialIds = bookIds.split(BOOK_IDS_SEPARATOR).filter(Boolean);
     const initialId = initialIds[0];
     if (!initialId) return;
-    const initialBookKey = `${initialId}-${uniqueId()}`;
+    const initialBookKey = makeBookKey(initialId);
+    const pending = useBookOpening.getState().opening;
+    const routeStart = takeOpeningTimeFromUrl();
+    const startedAt = pending?.hash === initialId ? pending.startedAt : routeStart;
+    beginOpening(initialId, startedAt, initialBookKey);
     setBookKeys([initialBookKey]);
     console.log('Initialize books', [initialBookKey]);
     if (!getViewState(initialBookKey)) {
       initViewState(envConfig, initialId, initialBookKey, true).catch((error) => {
         console.log('Error initializing book', initialBookKey, error);
-        setErrorLoading(true);
+        const opening = useBookOpening.getState().opening;
+        if (opening?.bookKey !== initialBookKey) return;
+        finishOpening(opening);
         eventDispatcher.dispatch('toast', {
           message: _('Unable to open book'),
           callback: async () => {
             const service = await envConfig.getAppService();
+            if (!useReaderStore.getState().bookKeys.includes(initialBookKey)) return;
             await closeReaderWindowOrGoToLibrary(service, router);
           },
           timeout: 2000,
@@ -120,7 +131,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   useEffect(() => {
     if (bookKeys && bookKeys.length > 0) {
       const settings = useSettingsStore.getState().settings;
-      const lastOpenBooks = bookKeys.map((key) => key.split('-')[0]!);
+      const lastOpenBooks = bookKeys.map(getBookHashFromKey);
       if (settings.lastOpenBooks?.toString() !== lastOpenBooks.toString()) {
         settings.lastOpenBooks = lastOpenBooks;
         saveSettings(envConfig, settings);
@@ -190,12 +201,15 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   // open-book-in-reader flow, which swaps the current book in-place (no reload).
   useEffect(() => {
     if (!appService?.hasWindow) return;
-    const unlisten = listen<{ bookHash?: string; cfi?: string }>('open-book', (event) => {
-      const { bookHash, cfi } = event.payload;
-      if (bookHash) {
-        eventDispatcher.dispatch('open-book-in-reader', { bookHash, cfi });
-      }
-    });
+    const unlisten = listen<{ bookHash?: string; cfi?: string; openingAt?: string }>(
+      'open-book',
+      (event) => {
+        const { bookHash } = event.payload;
+        if (bookHash) {
+          eventDispatcher.dispatch('open-book-in-reader', event.payload);
+        }
+      },
+    );
     return () => {
       void unlisten.then(
         (fn) => fn(),
@@ -215,6 +229,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   };
 
   const saveConfigAndCloseBook = async (bookKey: string, keepTTSAlive = false) => {
+    finishOpeningView(bookKey);
     console.log('Closing book', bookKey);
 
     try {
@@ -291,6 +306,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   };
 
   const handleCloseBook = async (bookKey: string) => {
+    finishOpeningView(bookKey);
     // Header X / pane close: an SPA-side close on web and the main window.
     // The Tauri reader-window branches below hide the reused reader window
     // (Plan A) instead of destroying it, taking the per-window TTS with it.
@@ -329,18 +345,11 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   const bookData = getBookData(bookKeys[0]!);
   const viewSettings = getViewSettings(bookKeys[0]!);
   if (!bookData || !bookData.book || !bookData.bookDoc || !viewSettings) {
-    return (
-      loading &&
-      !errorLoading && (
-        <div className='hero hero-content full-height'>
-          <Spinner loading={true} />
-        </div>
-      )
-    );
+    return null;
   }
 
   return (
-    <div className='reader-content full-height flex'>
+    <div className='reader-content full-height relative flex'>
       <SideBar />
       <BooksGrid
         bookKey={bookKeys[0]!}

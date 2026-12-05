@@ -26,9 +26,24 @@ import AtmosphereOverlay from '@/components/AtmosphereOverlay';
 import AppLockScreen from '@/components/AppLockScreen';
 import AppLockDialog from '@/components/settings/AppLockDialog';
 import { useAppLockStore } from '@/store/appLockStore';
+import { addPluginListener } from '@tauri-apps/api/core';
+import { useRouter } from 'next/navigation';
+import { enqueueSharedBooks, setSharedBookNavigation } from '@/helpers/androidSharedBooks';
+import BookOpeningStatus from './BookOpeningStatus';
 
 const Providers = ({ children }: { children: React.ReactNode }) => {
   const { envConfig, appService } = useEnv();
+  const router = useRouter();
+  useEffect(() => {
+    if (appService?.appPlatform !== 'tauri' || appService.osPlatform !== 'android') return;
+    setSharedBookNavigation((id) => router.replace(`/library?shared=${id}`));
+    const listener = addPluginListener('native-bridge', 'shared-intent', enqueueSharedBooks);
+    listener.catch((error) => console.warn('Cannot listen for shared books', error));
+    return () => {
+      setSharedBookNavigation();
+      void listener.then((subscription) => subscription.unregister()).catch(console.warn);
+    };
+  }, [appService, router]);
   const { applyUILanguage } = useSettingsStore();
   const { applyBackgroundTexture } = useBackgroundTexture();
   const { applyEinkMode } = useEinkMode();
@@ -137,6 +152,7 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
             style={appShellHidden ? { display: 'none' } : undefined}
           >
             {children}
+            <BookOpeningStatus />
             <CommandPalette />
             <AtmosphereOverlay />
           </div>

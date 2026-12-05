@@ -3,6 +3,7 @@
 // 「从正文生成目录」弹窗（Task 7）：内置章节规则预选 → 命中预览 → 生成/按文件分章。
 // 生成的条目先过 applyVirtualToc 门禁、落进书籍 config，再刷新 bookData 引用让目录树
 // 立即更新；EPUB 文件本身永不改动。
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import { useEnv } from '@/context/EnvContext';
@@ -92,7 +93,7 @@ const VirtualTocDialog = ({ bookKey, bookDoc, onClose }: VirtualTocDialogProps) 
   // 返回 false 时：错误 toast、不写 config、不关弹窗（调用方据此决定是否 onClose）。
   const persistAndApply = async (entries: VirtualTocEntry[]): Promise<boolean> => {
     const store = useBookDataStore.getState();
-    const bookId = bookKey.split('-')[0]!;
+    const bookId = getBookHashFromKey(bookKey);
     const existing = store.getConfig(bookKey);
     if (!existing || !useLibraryStore.getState().hashIndex.has(bookId)) {
       eventDispatcher.dispatch('toast', {

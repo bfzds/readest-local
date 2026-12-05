@@ -5,7 +5,7 @@ import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useDeviceControlStore } from '@/store/deviceStore';
 import { saveSysSettings } from '@/helpers/settings';
-import { setLayeredTurnTouchClaimed } from '@/app/reader/utils/iframeEventHandlers';
+import { getWindowPoint, setLayeredTurnTouchClaimed } from '@/app/reader/utils/iframeEventHandlers';
 import {
   BRIGHTNESS_GESTURE_ACTIVATION_PX,
   BRIGHTNESS_GESTURE_EDGE_RATIO,
@@ -144,13 +144,14 @@ export const useBrightnessGesture = (bookKey: string) => {
 
   const abortGesture = useCallback(() => {
     cancelRaf();
+    if (activeRef.current) setScreenBrightness(startValueRef.current);
     if (hideTimerRef.current) {
       clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
     resetGesture();
     setOverlayVisible(false);
-  }, [cancelRaf, resetGesture]);
+  }, [cancelRaf, resetGesture, setScreenBrightness]);
 
   const registerBrightnessListeners = useCallback(
     (doc: Document) => {
@@ -168,16 +169,11 @@ export const useBrightnessGesture = (bookKey: string) => {
         if (selection && !selection.isCollapsed) return; // don't hijack selection
         const t = e.touches[0];
         if (!t) return;
-        // Use screenX/screenY, not clientX/clientY: in paginated mode foliate-js
-        // lays content out as side-by-side columns, so the iframe document is
-        // many screens wide and clientX is a document coordinate. screenX is the
-        // physical screen position, and this listener runs in the parent realm so
-        // `window` is the app viewport.
         const viewWidth = window.innerWidth;
         viewHeightRef.current = window.innerHeight;
         startXRef.current = t.screenX;
         startYRef.current = t.screenY;
-        armedRef.current = isInLeftEdge(t.screenX, viewWidth);
+        armedRef.current = isInLeftEdge(getWindowPoint(t, doc.defaultView).windowX, viewWidth);
         const applied = useDeviceControlStore.getState().lastScreenBrightness;
         startValueRef.current = applied ?? seedRef.current;
       };
@@ -251,9 +247,17 @@ export const useBrightnessGesture = (bookKey: string) => {
       doc.addEventListener('touchstart', onTouchStart, opts);
       doc.addEventListener('touchmove', onTouchMove, opts);
       doc.addEventListener('touchend', onTouchEnd, opts);
-      doc.addEventListener('touchcancel', onTouchEnd, opts);
+      doc.addEventListener('touchcancel', abortGesture, opts);
     },
-    [abortGesture, resetGesture, scheduleBrightness, cancelRaf, setScreenBrightness, envConfig],
+    [
+      abortGesture,
+      resetGesture,
+      scheduleBrightness,
+      cancelRaf,
+      setScreenBrightness,
+      envConfig,
+      bookKey,
+    ],
   );
 
   useEffect(() => {

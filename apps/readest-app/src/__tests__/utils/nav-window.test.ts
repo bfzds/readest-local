@@ -2,14 +2,23 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { AppService } from '@/types/system';
 
 const webviewWindowCtor = vi.fn();
+const showWindow = vi.fn(async () => {});
+const focusWindow = vi.fn(async () => {});
+let creationError: string | null = null;
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   WebviewWindow: class {
     constructor(label: string, options: Record<string, unknown>) {
       webviewWindowCtor(label, options);
     }
-    once() {}
-    show() {}
+    async once(event: string, handler: (value?: unknown) => void) {
+      if (event === 'tauri://created' && creationError === null) handler();
+      if (event === 'tauri://error' && creationError !== null) {
+        handler({ payload: creationError });
+      }
+    }
+    show = showWindow;
+    setFocus = focusWindow;
     static getByLabel() {
       // No reused window: the showReaderWindow tests exercise the create path.
       return null;
@@ -47,11 +56,16 @@ const makeAppService = (os: 'macos' | 'windows' | 'linux'): AppService =>
 describe('nav.ts window transparency', () => {
   beforeEach(() => {
     webviewWindowCtor.mockClear();
+    showWindow.mockClear();
+    focusWindow.mockClear();
+    creationError = null;
   });
 
   test('Linux reader window is not transparent', async () => {
     await showReaderWindow(makeAppService('linux'), ['book-1']);
     expect(webviewWindowCtor).toHaveBeenCalledTimes(1);
+    expect(showWindow).toHaveBeenCalledTimes(1);
+    expect(focusWindow).toHaveBeenCalledTimes(1);
     const options = webviewWindowCtor.mock.calls[0]![1] as Record<string, unknown>;
     expect(options['transparent']).toBe(false);
   });
@@ -60,5 +74,12 @@ describe('nav.ts window transparency', () => {
     await showReaderWindow(makeAppService('macos'), ['book-1']);
     const options = webviewWindowCtor.mock.calls[0]![1] as Record<string, unknown>;
     expect(options['transparent']).toBe(false);
+  });
+
+  test('reader window creation failures reach the caller', async () => {
+    creationError = 'webview creation failed';
+    await expect(showReaderWindow(makeAppService('windows'), ['book-1'])).rejects.toThrow(
+      'webview creation failed',
+    );
   });
 });

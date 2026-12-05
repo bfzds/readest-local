@@ -7,6 +7,7 @@ import { useSidebarStore } from '@/store/sidebarStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { FIXED_LAYOUT_FORMATS } from '@/types/book';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { eventDispatcher } from '@/utils/event';
 import type { FooterBarProps, NavigationHandlers, FooterBarChildProps } from './types';
 import { debounce } from '@/utils/debounce';
@@ -160,7 +161,8 @@ const FooterBar: React.FC<FooterBarProps> = ({
   const forceMobileLayout = false;
   // Desktop (wide) reading removed the hover toolbar: spatial nav and the
   // toolbar container only exist for mobile/narrow layouts.
-  const isMobileView = forceMobileLayout || window.innerWidth < 640 || window.innerHeight < 640;
+  const isMobile = useNarrowViewport();
+  const isMobileView = forceMobileLayout || isMobile;
   useSpatialNavigation(footerBarRef, isVisible && isMobileView);
 
   const commonProps: FooterBarChildProps = {
@@ -184,7 +186,7 @@ const FooterBar: React.FC<FooterBarProps> = ({
     !forceMobileLayout && 'sm:h-[52px] sm:bg-base-100 sm:border-none',
     'not-eink:border-base-300/50 eink:border-base-content border-t',
     'transition-[opacity,transform] duration-300',
-    getFooterBarPosition(forceMobileLayout || window.innerWidth < 640, isSideBarPinned),
+    getFooterBarPosition(isMobileView, isSideBarPinned),
     appService?.hasRoundedWindow && 'rounded-window-bottom-right',
     !isSideBarVisible && appService?.hasRoundedWindow && 'rounded-window-bottom-left',
     isHoveredAnim && 'hover-bar-anim',
@@ -196,8 +198,6 @@ const FooterBar: React.FC<FooterBarProps> = ({
         ? 'pointer-events-none translate-y-full opacity-0'
         : 'pointer-events-none translate-y-full opacity-0 sm:translate-y-0',
   );
-
-  const isMobile = window.innerWidth < 640;
 
   // Desktop (wide) reading dropped the hover toolbar; the TTS/RSVP overlays
   // are self-positioned and stay. The mobile/narrow toolbar below is untouched.
@@ -221,8 +221,9 @@ const FooterBar: React.FC<FooterBarProps> = ({
           needHorizontalScroll && 'sm:!bottom-3 sm:!h-7',
           isMobile || pointerInDoc ? 'pointer-events-none' : '',
         )}
-        onMouseEnter={() => !isMobile && setHoveredBookKey(bookKey)}
-        onTouchStart={() => !isMobile && setHoveredBookKey(bookKey)}
+        onPointerEnter={(e) => {
+          if (!isMobile && e.pointerType === 'mouse') setHoveredBookKey(bookKey);
+        }}
       />
 
       {/* Main footer container */}
@@ -233,7 +234,7 @@ const FooterBar: React.FC<FooterBarProps> = ({
         className={containerClasses}
         dir={viewSettings?.rtl ? 'rtl' : 'ltr'}
         onFocus={() => setHoveredBookKey(bookKey)}
-        onMouseLeave={() => window.innerWidth >= 640 && setHoveredBookKey('')}
+        onMouseLeave={() => !isMobile && setHoveredBookKey('')}
       >
         <MobileFooterBar {...commonProps} />
       </div>

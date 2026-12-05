@@ -44,9 +44,14 @@ const createReaderWindow = async (
       ? 'fluentOverlay'
       : 'default') as unknown as ScrollBarStyle,
   });
-  win.once('tauri://error', (e) => {
-    console.error('error creating window', e);
+  await new Promise<void>((resolve, reject) => {
+    void win.once('tauri://created', () => resolve()).catch(reject);
+    void win
+      .once<string>('tauri://error', (event) => reject(new Error(event.payload)))
+      .catch(reject);
   });
+  await win.show().catch(() => {});
+  await win.setFocus().catch(() => {});
 };
 
 export const showReaderWindow = async (
@@ -64,9 +69,13 @@ export const showReaderWindow = async (
   if (existing) {
     const cfi = params.get('cfi') ?? undefined;
     const highlight = params.get('highlight') === 'search' ? 'search' : undefined;
-    await emitTo(READER_WINDOW_LABEL, 'open-book', { bookHash: bookIds[0], cfi, highlight }).catch(
-      () => {},
-    );
+    const openingAt = params.get('openingAt');
+    await emitTo(READER_WINDOW_LABEL, 'open-book', {
+      bookHash: bookIds[0],
+      cfi,
+      highlight,
+      ...(openingAt && { openingAt }),
+    });
     // 点击书库书籍时的前台策略：阅读窗口已在前台（可见且聚焦）则不动，避免
     // 无谓 setFocus 打断；不可见/最小化 → 恢复并置前；可见但未聚焦 → 仅置前。
     // 各自 .catch 隔离失败域，与 page.tsx close-reader-window 的 NF1 模式一致。

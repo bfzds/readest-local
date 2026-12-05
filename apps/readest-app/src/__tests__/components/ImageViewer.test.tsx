@@ -28,6 +28,27 @@ afterEach(cleanup);
 const gridInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 describe('ImageViewer', () => {
+  it('combines pinch moves before painting once with the latest finger position', () => {
+    const { container } = render(
+      <ImageViewer src='blob:test-image' onClose={vi.fn()} gridInsets={gridInsets} />,
+    );
+    const img = container.querySelector('img')!;
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    try {
+      const fingers = (x: number) => [
+        { clientX: 0, clientY: 0 },
+        { clientX: x, clientY: 0 },
+      ];
+      fireEvent.touchStart(img, { touches: fingers(100) });
+      fireEvent.touchMove(img, { touches: fingers(150) });
+      fireEvent.touchMove(img, { touches: fingers(200) });
+      expect(frame).toHaveBeenCalledTimes(1);
+      act(() => frame.mock.calls[0]![0](0));
+      expect(img.style.transform).toContain('scale(2)');
+    } finally {
+      frame.mockRestore();
+    }
+  });
   it('suppresses the native image callout on the zoomed image', () => {
     // The WebView's native long-press image callout collides with the
     // viewer's own pinch/pan handlers on Android and freezes the app. The

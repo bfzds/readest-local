@@ -43,7 +43,7 @@ describe('themeStore', () => {
       ambientIsDarkMode: false,
       isDarkMode: false,
       systemUIVisible: false,
-      statusBarHeight: 24,
+      statusBarHeight: 0,
       systemUIAlwaysHidden: false,
       safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
       isRoundedWindow: true,
@@ -59,7 +59,7 @@ describe('themeStore', () => {
       expect(state.themeMode).toBe('auto');
       expect(state.themeColor).toBe('default');
       expect(state.systemUIVisible).toBe(false);
-      expect(state.statusBarHeight).toBe(24);
+      expect(state.statusBarHeight).toBe(0);
       expect(state.systemUIAlwaysHidden).toBe(false);
       expect(state.safeAreaInsets).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
       expect(state.isRoundedWindow).toBe(true);

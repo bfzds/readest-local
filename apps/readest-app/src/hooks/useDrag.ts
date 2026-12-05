@@ -14,6 +14,7 @@ export const useDrag = (
     deltaY: number;
   }) => void,
   cursor: string = 'col-resize',
+  onDragCancel?: () => void,
 ) => {
   const isDragging = useRef(false);
   const startX = useRef(0);
@@ -39,6 +40,7 @@ export const useDrag = (
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent | React.TouchEvent) => {
+      if (isDragging.current) return;
       isDragging.current = true;
 
       if ('touches' in e) {
@@ -106,15 +108,18 @@ export const useDrag = (
         }
       };
 
-      const handleEnd = (event: MouseEvent | TouchEvent) => {
+      const finishDrag = () => {
         isDragging.current = false;
-
+        removeListenersRef.current?.();
         shield.remove();
         shieldRef.current = null;
         removeListenersRef.current = null;
         document.body.style.userSelect = '';
         document.documentElement.style.cursor = '';
+      };
 
+      const handleEnd = (event: MouseEvent | TouchEvent) => {
+        finishDrag();
         let deltaX = 0;
         let deltaY = 0;
         let clientX = 0;
@@ -138,18 +143,18 @@ export const useDrag = (
         if (onDragEnd) {
           onDragEnd({ velocity, deltaT, clientX, clientY, deltaX, deltaY });
         }
-
-        window.removeEventListener('mousemove', handleMove);
-        window.removeEventListener('mouseup', handleEnd);
-        window.removeEventListener('touchmove', handleMove);
-        window.removeEventListener('touchend', handleEnd);
       };
 
+      const handleCancel = () => {
+        finishDrag();
+        onDragCancel?.();
+      };
       const removeListeners = () => {
         window.removeEventListener('mousemove', handleMove);
         window.removeEventListener('mouseup', handleEnd);
         window.removeEventListener('touchmove', handleMove);
         window.removeEventListener('touchend', handleEnd);
+        window.removeEventListener('touchcancel', handleCancel);
       };
       removeListenersRef.current = removeListeners;
 
@@ -157,8 +162,9 @@ export const useDrag = (
       window.addEventListener('mouseup', handleEnd);
       window.addEventListener('touchmove', handleMove, { passive: true });
       window.addEventListener('touchend', handleEnd);
+      window.addEventListener('touchcancel', handleCancel);
     },
-    [onDragMove, onDragEnd, cursor],
+    [onDragMove, onDragEnd, onDragCancel, cursor],
   );
 
   const handleDragKeyDown = useCallback(

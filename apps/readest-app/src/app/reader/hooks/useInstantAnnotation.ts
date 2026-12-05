@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { useCallback, useRef } from 'react';
 import { BookNote } from '@/types/book';
 import { Point, TextSelection, getWordRangeFromPoint, snapRangeToWords } from '@/utils/sel';
@@ -59,7 +60,7 @@ export const useInstantAnnotation = ({
 
   const clearPreviewAnnotation = useCallback(() => {
     if (previewAnnotationRef.current) {
-      const views = getViewsById(bookKey.split('-')[0]!);
+      const views = getViewsById(getBookHashFromKey(bookKey));
       views.forEach((v) => v?.addAnnotation(previewAnnotationRef.current!, true));
       previewAnnotationRef.current = null;
     }
@@ -246,7 +247,7 @@ export const useInstantAnnotation = ({
 
       clearPreviewAnnotation();
       const annotation = createAnnotation(cfi);
-      const views = getViewsById(bookKey.split('-')[0]!);
+      const views = getViewsById(getBookHashFromKey(bookKey));
       views.forEach((v) => v?.addAnnotation(annotation));
       previewAnnotationRef.current = annotation;
 
@@ -411,7 +412,7 @@ export const useInstantAnnotation = ({
         if (text && cfi && text.trim().length > 0) {
           clearPreviewAnnotation();
           const annotation = createAnnotation(cfi, text);
-          const views = getViewsById(bookKey.split('-')[0]!);
+          const views = getViewsById(getBookHashFromKey(bookKey));
           views.forEach((v) => v?.addAnnotation(annotation));
           const stored = persistAnnotation(annotation);
           const progress = getProgress(bookKey);
@@ -453,7 +454,7 @@ export const useInstantAnnotation = ({
 
       clearInstantAnnotationState();
       const annotation = createAnnotation(cfi, text);
-      const views = getViewsById(bookKey.split('-')[0]!);
+      const views = getViewsById(getBookHashFromKey(bookKey));
       views.forEach((v) => v?.addAnnotation(annotation));
       persistAnnotation(annotation);
 

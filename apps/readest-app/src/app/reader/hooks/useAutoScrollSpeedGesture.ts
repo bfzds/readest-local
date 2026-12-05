@@ -6,6 +6,7 @@ import {
 } from '@/app/reader/utils/autoScrollSpeedGesture';
 import { AutoScrollState } from './useAutoScroll';
 import { isAndroidTablet } from '@/utils/tablet';
+import { getWindowPoint } from '@/app/reader/utils/iframeEventHandlers';
 
 const OVERLAY_HIDE_DELAY_MS = 600;
 
@@ -48,27 +49,31 @@ export const useAutoScrollSpeedGesture = (autoScroll: AutoScrollState) => {
     (doc: Document) => {
       if (isAndroidTablet()) return;
       const opts = { capture: true, passive: false } as const;
+      const abortGesture = () => {
+        if (activeRef.current) latestRef.current.setSpeed(startSpeedRef.current, false);
+        if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+        setOverlayVisible(false);
+        resetGesture();
+      };
 
       const onTouchStart = (e: TouchEvent) => {
-        resetGesture();
-        if (!latestRef.current.active) return;
+        abortGesture();
+        if (!latestRef.current.active || e.touches.length !== 1) return;
         const selection = doc.getSelection?.();
         if (selection && !selection.isCollapsed) return; // don't hijack selection
         const t = e.touches[0];
         if (!t) return;
-        // Use screenX/screenY, not clientX/clientY: in scrolled mode the iframe
-        // document is many screens tall, and this listener runs in the parent
-        // realm, so screen coordinates match the app viewport.
         const viewWidth = window.innerWidth;
         viewHeightRef.current = window.innerHeight;
         startXRef.current = t.screenX;
         startYRef.current = t.screenY;
-        armedRef.current = isInRightEdge(t.screenX, viewWidth);
+        armedRef.current = isInRightEdge(getWindowPoint(t, doc.defaultView).windowX, viewWidth);
         startSpeedRef.current = latestRef.current.speed;
       };
 
       const onTouchMove = (e: TouchEvent) => {
         if (!armedRef.current) return;
+        if (e.touches.length !== 1) return abortGesture();
         const t = e.touches[0];
         if (!t) return;
         const dx = t.screenX - startXRef.current;
@@ -88,6 +93,7 @@ export const useAutoScrollSpeedGesture = (autoScroll: AutoScrollState) => {
       };
 
       const onTouchEnd = (e: TouchEvent) => {
+        if (e.touches.length) return abortGesture();
         if (!activeRef.current) {
           resetGesture();
           return;
@@ -103,7 +109,7 @@ export const useAutoScrollSpeedGesture = (autoScroll: AutoScrollState) => {
       doc.addEventListener('touchstart', onTouchStart, opts);
       doc.addEventListener('touchmove', onTouchMove, opts);
       doc.addEventListener('touchend', onTouchEnd, opts);
-      doc.addEventListener('touchcancel', onTouchEnd, opts);
+      doc.addEventListener('touchcancel', abortGesture, opts);
     },
     [resetGesture],
   );

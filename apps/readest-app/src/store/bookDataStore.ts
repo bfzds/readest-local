@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { create } from 'zustand';
 import { SystemSettings } from '@/types/settings';
 import { Book, BookConfig, BookNote } from '@/types/book';
@@ -5,6 +6,9 @@ import { EnvConfigType } from '@/services/environment';
 import { BookDoc } from '@/libs/document';
 import { withBookProgressLock } from '@/services/bookProgressLock';
 import { useLibraryStore } from './libraryStore';
+import { pushLanReadingPosition } from '@/services/lan/readerPosition';
+import { patchLanDeviceBook } from '@/services/lan/deviceStore';
+import type { ClosableFile } from '@/utils/file';
 
 // Throttle library.json writes triggered by per-book saveConfig.
 //
@@ -100,12 +104,13 @@ const discardUnanchoredBooknotes = (booknotes: BookNote[]): BookNote[] =>
 export const useBookDataStore = create<BookDataState>((set, get) => ({
   booksData: {},
   getBookData: (keyOrId: string) => {
-    const id = keyOrId.split('-')[0]!;
+    const id = getBookHashFromKey(keyOrId);
     return get().booksData[id] || null;
   },
   clearBookData: (keyOrId: string) => {
-    const id = keyOrId.split('-')[0]!;
+    const id = getBookHashFromKey(keyOrId);
     set((state) => {
+      void (state.booksData[id]?.file as ClosableFile | undefined)?.close?.().catch(() => {});
       const newBooksData = { ...state.booksData };
       delete newBooksData[id];
       return {
@@ -115,12 +120,12 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
   },
   getConfig: (key: string | null) => {
     if (!key) return null;
-    const id = key.split('-')[0]!;
+    const id = getBookHashFromKey(key);
     return get().booksData[id]?.config || null;
   },
   setConfig: (key: string, partialConfig: Partial<BookConfig>) => {
     set((state: BookDataState) => {
-      const id = key.split('-')[0]!;
+      const id = getBookHashFromKey(key);
       const config = state.booksData[id]?.config;
       if (!config) {
         console.warn('No config found for book', id);
@@ -147,7 +152,7 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
     settings: SystemSettings,
   ) => {
     const appService = await envConfig.getAppService();
-    const hash = bookKey.split('-')[0]!;
+    const hash = getBookHashFromKey(bookKey);
     await withBookProgressLock(hash, async () => {
       const { library, hashIndex, setLibrary } = useLibraryStore.getState();
       const idx = hashIndex.get(hash);
@@ -164,9 +169,23 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
         progress: config.progress,
         updatedAt: now,
         downloadedAt: original.downloadedAt || now,
+        readingPositionUpdatedAt: config.readingPositionUpdatedAt,
+        readingPositionDeviceId: config.readingPositionDeviceId,
+        readingPositionTieBreaker: config.readingPositionTieBreaker,
       };
-      const newLibrary = [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
-      setLibrary(newLibrary);
+      if (original.lanSource) {
+        patchLanDeviceBook(original.lanSource.deviceId, original.lanSource.bookId, {
+          progress: config.progress,
+          updatedAt: now,
+          readingPositionUpdatedAt: config.readingPositionUpdatedAt,
+          readingPositionDeviceId: config.readingPositionDeviceId,
+          readingPositionTieBreaker: config.readingPositionTieBreaker,
+        });
+        useLibraryStore.getState().refreshLanLibrary();
+      } else {
+        const newLibrary = [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
+        setLibrary(newLibrary);
+      }
 
       // Refresh updatedAt immutably via the store rather than mutating the
       // caller-provided object. This notifies Zustand subscribers and works
@@ -177,16 +196,21 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
       // settings + booknotes) and is the source of truth used by sync to
       // reconstruct the shelf if library.json is missing or stale.
       await appService.saveBookConfig(updatedBook, configToSave, settings);
+      if (updatedBook.lanSource) {
+        void pushLanReadingPosition(updatedBook, configToSave).catch((error) => {
+          console.warn('Reading position will sync when the device reconnects:', error);
+        });
+      }
       // Library JSON write: throttled (see scheduleLibrarySave docs) so a
       // burst of saveConfig calls during reading doesn't fire IPC on every
       // page turn.
-      scheduleLibrarySave(appService);
+      if (!updatedBook.lanSource) scheduleLibrarySave(appService);
     });
   },
   updateBooknotes: (key: string, booknotes: BookNote[]) => {
     let updatedConfig: BookConfig | undefined;
     set((state) => {
-      const id = key.split('-')[0]!;
+      const id = getBookHashFromKey(key);
       const book = state.booksData[id];
       if (!book) return state;
       const dedupedBooknotes = Array.from(

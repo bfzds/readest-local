@@ -11,6 +11,7 @@
 // playing HTMLMediaElement is required (iOS lock screen, desktop Chromium
 // media keys), and must survive hook unmount for a detached session.
 
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { buildTTSMediaMetadata } from '@/utils/ttsMetadata';
 import { fetchImageAsBase64 } from '@/utils/image';
 import { getMediaSession, TauriMediaSession } from '@/libs/mediaSession';
@@ -162,9 +163,9 @@ export class TTSMediaBridge {
     if (mediaSession instanceof TauriMediaSession) {
       await mediaSession.setActive({
         active: true,
-        // bookKey is `${hash}-${uniqueId()}`; the hash alone addresses the book
+        // LAN view keys add a `view:` prefix; the hash alone addresses the book
         // for a readest://book/{hash} resume deep link from the car.
-        bookHash: meta.bookKey.split('-')[0],
+        bookHash: getBookHashFromKey(meta.bookKey),
         bookTitle: meta.title,
         bookAuthor: meta.author,
       });

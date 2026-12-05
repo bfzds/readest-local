@@ -232,7 +232,7 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
   } | null>(null);
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
-  const touchStartTime = useRef(0);
+  const touchStartTime = useRef<number | null>(null);
   const isDraggingProgressBar = useRef(false);
   const wasPlayingBeforeDrag = useRef(false);
   const [isProgressBarDragging, setIsProgressBarDragging] = useState(false);
@@ -469,6 +469,7 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
 
   // Touch handlers
   const handleTouchStart = (event: React.TouchEvent) => {
+    touchStartTime.current = null;
     if (event.touches.length !== 1) return;
     const touch = event.touches[0]!;
     touchStartX.current = touch.clientX;
@@ -477,7 +478,9 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
   };
 
   const handleTouchEnd = (event: React.TouchEvent) => {
-    if (event.changedTouches.length !== 1) return;
+    const started = touchStartTime.current;
+    touchStartTime.current = null;
+    if (started === null || event.touches.length || event.changedTouches.length !== 1) return;
 
     // Touches starting on the header or footer controls (progress bar, buttons,
     // dropdowns) own their own gestures — never let a horizontal drag here be
@@ -490,7 +493,7 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
     const touch = event.changedTouches[0]!;
     const deltaX = touch.clientX - touchStartX.current;
     const deltaY = touch.clientY - touchStartY.current;
-    const duration = Date.now() - touchStartTime.current;
+    const duration = Date.now() - started;
 
     if (Math.abs(deltaX) > SWIPE_THRESHOLD && Math.abs(deltaX) > Math.abs(deltaY)) {
       if (deltaX > 0) {
@@ -722,6 +725,9 @@ const RSVPOverlay: React.FC<RSVPOverlayProps> = ({
         '--rsvp-bg': bgColor,
       }}
       onTouchStart={handleTouchStart}
+      onTouchCancel={() => {
+        touchStartTime.current = null;
+      }}
       onTouchEnd={handleTouchEnd}
     >
       {/* ── Header ── */}

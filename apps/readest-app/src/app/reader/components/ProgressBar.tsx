@@ -155,6 +155,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
   // during re-renders so React and the ref writes agree on the same position.
   const scrubFractionRef = useRef(0);
   const scrubStateRef = useRef<{
+    pointerId: number;
     startX: number;
     startY: number;
     active: boolean;
@@ -195,8 +196,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     );
   }
 
-  const scrubEnabled =
-    !tablet && !isVertical && !!view?.goToFraction && !!pageInfo && pageInfo.total > 0;
+  const scrubEnabled = !isVertical && !!view?.goToFraction && !!pageInfo && pageInfo.total > 0;
   // A drag that starts and ends on the full-width strip makes the browser fire
   // a click on release — which would toggle the #5293 dismissed state and hide
   // the footer info after every scrub. Swallow that one click.
@@ -206,7 +206,6 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
   const [scrubHovered, setScrubHovered] = useState(false);
 
   useEffect(() => {
-    if (tablet) return;
     const DRAG_THRESHOLD = 8;
     const BUBBLE_MARGIN = 60;
     // Fractions within 0.1% of the last applied one can't move the view to a
@@ -220,7 +219,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
       // The handle and fill stay mounted: undo our direct style writes so
       // React's style props (the idle progress geometry) show through again.
       if (handleRef.current) {
-        handleRef.current.style.left = `${handleLeftRef.current}%`;
+        handleRef.current.style.setProperty('--progress-x', `${handleLeftRef.current}%`);
       }
       if (fillRef.current) {
         fillRef.current.style.width = `${fillWidthRef.current}%`;
@@ -230,7 +229,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       const state = scrubStateRef.current;
-      if (!state) return;
+      if (!state || state.pointerId !== e.pointerId) return;
       // The primary button must still be held. A press whose pointerup was
       // lost (released outside the window, window deactivated mid-press)
       // leaks the armed state; without this guard a later hover straying
@@ -273,7 +272,10 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
         bubbleLabelRef.current.textContent = scrubLabelRef.current(state.fraction);
       }
       if (handleRef.current) {
-        handleRef.current.style.left = `${handleLeftOfFractionRef.current(state.fraction)}%`;
+        handleRef.current.style.setProperty(
+          '--progress-x',
+          `${handleLeftOfFractionRef.current(state.fraction)}%`,
+        );
       }
       // The fill rides WITH the pointer during a scrub (standard scrub
       // behavior): if it stayed on the view's applied position it would trail
@@ -302,7 +304,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
 
     const onPointerUp = (e: PointerEvent) => {
       const state = scrubStateRef.current;
-      if (!state) return;
+      if (!state || state.pointerId !== e.pointerId) return;
       if (state.active) {
         suppressClickRef.current = true;
         const raw = xToFraction(e.clientX, state.rect.left, state.rect.width);
@@ -319,26 +321,33 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
       }
     };
 
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === scrubStateRef.current?.pointerId) restoreOrigin();
+    };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', restoreOrigin);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('lostpointercapture', onPointerCancel);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', restoreOrigin);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('lostpointercapture', onPointerCancel);
       window.removeEventListener('keydown', onKeyDown);
       scrubThrottleRef.current?.cancel();
     };
-  }, [tablet]);
+  }, []);
 
   const onStripPointerDown = (e: React.PointerEvent) => {
     // A fresh press always re-arms the click: the suppression flag only lives
     // for the click that immediately follows a real scrub release (and if that
     // release happened off-strip, no click fires — clear it here instead of
     // swallowing the user's next genuine tap).
+    if (scrubStateRef.current) return;
     suppressClickRef.current = false;
     if (!scrubEnabled || e.button !== 0) return;
+    if (e.pointerType === 'touch' && !handleRef.current?.contains(e.target as Node)) return;
     // Capture the pointer for the whole press so the release is delivered
     // even outside the window — a lost pointerup leaks the armed scrub state
     // (see the buttons guard in onPointerMove). Captured events keep
@@ -350,10 +359,11 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     scrubStateRef.current = {
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       active: false,
-      originFraction: (pageInfo.current + 1) / pageInfo.total,
+      originFraction: progress?.fraction ?? (pageInfo.current + 1) / pageInfo.total,
       fraction: (pageInfo.current + 1) / pageInfo.total,
       rect: { left: rect.left, width: rect.width },
     };
@@ -459,15 +469,17 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
               }
             : undefined
         }
-        onPointerDown={tablet ? undefined : onStripPointerDown}
-        onMouseEnter={tablet ? undefined : () => setScrubHovered(true)}
-        onMouseLeave={tablet ? undefined : () => setScrubHovered(false)}
+        onPointerDown={onStripPointerDown}
+        onMouseEnter={() => setScrubHovered(true)}
+        onMouseLeave={() => setScrubHovered(false)}
         className={clsx(
           'progress-strip relative flex items-center',
           stripTappable && 'pointer-events-auto cursor-pointer',
           // Scrubbing needs the strip to receive pointer events even where
           // #5293 tap-toggle does not apply (desktop paginated mode).
-          scrubEnabled && !stripTappable && 'pointer-events-auto cursor-ew-resize',
+          scrubEnabled &&
+            !stripTappable &&
+            '[@media(any-pointer:fine)]:pointer-events-auto cursor-ew-resize',
           dismissed && 'opacity-0',
           !isEink && 'transition-opacity duration-300',
           isVertical ? 'h-full' : 'w-full',
@@ -576,16 +588,9 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
             </span>
           )}
         </div>
-        {/* Hairline progress indicator along the bottom of the strip:
-            always visible at 1px for static position sense, expands to a
-            track on hover / while scrubbing. Raised 4px off the strip's
-            bottom edge so the BooksGrid overflow-hidden cannot clip it and
-            it does not glue to the window bezel. The handle appears only
-            while actively scrubbing (an opaque dot parked over the text on
-            mere hover reads as broken footer info). Decorative only — the
-            whole strip remains the drag surface, and it fades with the
-            dismissed state like the rest of the footer info. */}
-        {!tablet && !isVertical && (
+        {/* Only the handle claims touch gestures. Its hit area extends upward
+            into the viewport so the bottom edge cannot clip the target. */}
+        {!isVertical && (
           <div
             data-testid='progress-track'
             aria-hidden='true'
@@ -605,13 +610,20 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
               />
               <div
                 ref={handleRef}
+                data-testid='progress-handle'
                 className={clsx(
-                  'absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-base-content/70',
+                  'absolute bottom-0 left-[var(--progress-x)] flex size-[44px] -translate-x-1/2 items-end justify-center',
+                  '[@media(any-pointer:coarse)]:left-[clamp(22px,var(--progress-x),calc(100%-22px))]',
+                  scrubEnabled &&
+                    !dismissed &&
+                    'touch-none [@media(any-pointer:coarse)]:pointer-events-auto [@media(any-pointer:coarse)]:opacity-100',
                   scrubActive ? 'opacity-100' : 'opacity-0',
                   !isEink && 'transition-opacity duration-200',
                 )}
-                style={{ left: `${trackHandleLeft}%` }}
-              />
+                style={{ '--progress-x': `${trackHandleLeft}%` } as React.CSSProperties}
+              >
+                <span className='size-2 rounded-full bg-base-content/70 [@media(any-pointer:coarse)]:h-2.5 [@media(any-pointer:coarse)]:w-5' />
+              </div>
             </div>
           </div>
         )}

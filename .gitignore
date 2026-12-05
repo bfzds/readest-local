@@ -97,3 +97,6 @@ apps/readest-app/src/__tests__/**/zz-*.test.ts
 # ZCode 会话目录
 .zcode/
 
+# Local Codex audit logs may contain prompts and sensitive session context
+/.acl-reports/
+

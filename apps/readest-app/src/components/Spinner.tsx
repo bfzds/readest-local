@@ -6,7 +6,8 @@ import { useTranslation } from '@/hooks/useTranslation';
 const Spinner: React.FC<{
   loading: boolean;
   className?: string;
-}> = ({ loading, className }) => {
+  label?: string;
+}> = ({ loading, className, label }) => {
   const _ = useTranslation();
   const { safeAreaInsets } = useThemeStore();
   if (!loading) return null;
@@ -22,7 +23,15 @@ const Spinner: React.FC<{
       <span
         className={clsx('loading loading-lg not-eink:loading-dots eink:loading-spinner', className)}
       ></span>
-      <span className='sr-only'>{_('Loading...')}</span>
+      <span
+        className={
+          label
+            ? 'bg-base-100 text-base-content block rounded px-2 py-1 text-sm font-medium shadow'
+            : 'sr-only'
+        }
+      >
+        {label ?? _('Loading...')}
+      </span>
     </div>
   );
 };

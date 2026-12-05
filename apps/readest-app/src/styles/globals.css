@@ -502,6 +502,13 @@ foliate-fxl {
   position: relative;
 }
 
+@media (any-pointer: coarse) {
+  .touch-control {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* Grow the hit area to the 44px mobile target (DESIGN.md) instead of bleeding
    a fixed 12px past the icon: on narrow screens the reader header packs 32px
    controls with 8px gaps, and a 12px bleed reached 4px into the neighboring

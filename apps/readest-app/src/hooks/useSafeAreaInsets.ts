@@ -2,12 +2,14 @@ import { useCallback, useRef, useEffect } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useThemeStore } from '@/store/themeStore';
 import { Insets } from '@/types/misc';
+import { getSafeAreaInsets, getStatusBarHeight } from '@/utils/bridge';
 
 export const useSafeAreaInsets = () => {
   const { appService } = useEnv();
   const currentInsets = useRef({ top: 0, right: 0, bottom: 0, left: 0 });
+  const requestId = useRef(0);
 
-  const { updateSafeAreaInsets } = useThemeStore();
+  const { updateSafeAreaInsets, setStatusBarHeight } = useThemeStore();
 
   const updateInsets = (insets: Insets) => {
     const { top, right, bottom, left } = currentInsets.current;
@@ -22,7 +24,7 @@ export const useSafeAreaInsets = () => {
     }
   };
 
-  const onUpdateInsets = useCallback(() => {
+  const onUpdateInsets = useCallback(async () => {
     if (!appService) return;
 
     if (!appService.hasSafeAreaInset) {
@@ -30,6 +32,20 @@ export const useSafeAreaInsets = () => {
       return;
     }
 
+    const request = ++requestId.current;
+    const [nativeInsets, statusBar] = await Promise.allSettled([
+      getSafeAreaInsets(),
+      getStatusBarHeight(),
+    ]);
+    if (request !== requestId.current) return;
+    if (statusBar.status === 'fulfilled' && !statusBar.value.error) {
+      setStatusBarHeight(statusBar.value.height);
+    }
+    if (nativeInsets.status === 'fulfilled' && !nativeInsets.value.error) {
+      const { top, right, bottom, left } = nativeInsets.value;
+      updateInsets({ top, right, bottom, left });
+      return;
+    }
     const rootStyles = getComputedStyle(document.documentElement);
     const hasCustomProperties = rootStyles.getPropertyValue('--safe-area-inset-top');
     if (hasCustomProperties) {
@@ -72,8 +88,11 @@ export const useSafeAreaInsets = () => {
       onUpdateInsets();
     };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('resize', onUpdateInsets);
+    window.addEventListener('system-ui-changed', onUpdateInsets);
 
     return () => {
+      requestId.current++;
       if (window.screen?.orientation) {
         window.screen.orientation.removeEventListener('change', onUpdateInsets);
       } else {
@@ -81,6 +100,8 @@ export const useSafeAreaInsets = () => {
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('resize', onUpdateInsets);
+      window.removeEventListener('system-ui-changed', onUpdateInsets);
     };
   }, [onUpdateInsets]);
 

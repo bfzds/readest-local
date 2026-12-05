@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react';
 import { BookSearchMatch } from '@/types/book';
 import { useSidebarStore } from '@/store/sidebarStore';
+import { eventDispatcher } from '@/utils/event';
 
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => ({ envConfig: {}, appService: { hasRoundedWindow: false } }),
@@ -64,12 +65,12 @@ vi.mock('@/app/reader/hooks/useSidebar', async () => {
   return {
     default: () => ({
       sideBarWidth: '300px',
-      isSideBarPinned: false,
+      isSideBarPinned: useSidebarStore((s) => s.isSideBarPinned),
       isSideBarVisible: useSidebarStore((s) => s.isSideBarVisible),
       getSideBarWidth: () => '300px',
       handleSideBarResize: vi.fn(),
       handleSideBarTogglePin: vi.fn(),
-      setSideBarVisible: vi.fn(),
+      setSideBarVisible: useSidebarStore((s) => s.setSideBarVisible),
       toggleSideBar: vi.fn(),
     }),
   };
@@ -106,9 +107,40 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('TOC after in-book search (regression)', () => {
+  it('docks again after widening and dismisses a floating directory after choosing a chapter', async () => {
+    const resize = (width: number) =>
+      act(() => {
+        vi.stubGlobal('innerWidth', width);
+        window.dispatchEvent(new Event('resize'));
+      });
+    resize(1120);
+    useSidebarStore.setState({
+      sideBarBookKey: 'book-1',
+      isSideBarPinned: true,
+      isSideBarVisible: true,
+    });
+    render(<SideBar />);
+    const panel = screen.getByRole('navigation', { name: 'Sidebar' });
+    const chooseChapter = () =>
+      eventDispatcher.dispatch('navigate', { bookKey: 'book-1', href: 'chapter-2' });
+    expect(panel.style.position).toBe('relative');
+    resize(700);
+    expect(panel.style.position).toBe('absolute');
+    resize(1120);
+    await act(chooseChapter);
+    expect(panel.style.position).toBe('relative');
+    resize(700);
+    await act(chooseChapter);
+    expect(screen.queryByRole('navigation', { name: 'Sidebar' })).toBeNull();
+    expect(useSidebarStore.getState().isSideBarPinned).toBe(true);
+  });
+
   it('shows the TOC panel instead of stale search results when re-opening the TOC', () => {
     const results: BookSearchMatch[] = [
       { cfi: 'cfi1', excerpt: { pre: '', match: 'foo', post: '' } },

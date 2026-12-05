@@ -138,6 +138,31 @@ it('opens a book exactly once on a short cover tap', () => {
   expect(write).not.toHaveBeenCalled();
 });
 
+it.each([
+  'touchcancel',
+  'Escape',
+])('allows keyboard activation after cancelling a hold with %s', (reason) => {
+  const cell = screen.getByRole('button', { name: 'Source' });
+  fireEvent.touchStart(cell, { touches: [finger(20, 20)] });
+  act(() => vi.advanceTimersByTime(350));
+  if (reason === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+  else fireEvent.touchCancel(cell);
+  const remove = screen.getByRole('button', { name: 'Delete Group' });
+  remove.focus();
+  fireEvent.click(remove, { detail: 0 });
+  expect(screen.getByRole('button', { name: 'Confirm delete' })).toBeTruthy();
+});
+
+it('selects the held book when the finger lifts without dragging', () => {
+  const cell = screen.getByRole('button', { name: 'Source' });
+  fireEvent.touchStart(cell, { touches: [finger(20, 20)] });
+  act(() => vi.advanceTimersByTime(350));
+  fireEvent.touchEnd(cell, { changedTouches: [finger(20, 20)] });
+  expect(useLibraryStore.getState().getSelectedBooks()).toContain('Source');
+  expect(fixture.openBook).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
 it('keeps a touch deletion pending until the user explicitly confirms', async () => {
   const remove = screen.getByRole('button', { name: 'Delete Group' });
   fireEvent.click(remove);

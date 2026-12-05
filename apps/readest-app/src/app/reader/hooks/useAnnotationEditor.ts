@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { useCallback, useRef, useState } from 'react';
 import { BookNote } from '@/types/book';
 import { NOTE_PREFIX } from '@/types/view';
@@ -75,7 +76,7 @@ export const useAnnotationEditor = ({
           // range must tear down *both* — dropping only the highlight left the
           // note bubble stranded at the old anchor while a new one was drawn at
           // the new one, so one highlight showed several note markers (#5538).
-          const views = getViewsById(bookKey.split('-')[0]!);
+          const views = getViewsById(getBookHashFromKey(bookKey));
           const hasNote = !!existingAnnotation.note?.trim();
           views.forEach((v) => removeBookNoteOverlays(v, editingAnnotationRef.current));
           views.forEach((v) => v?.addAnnotation(updatedAnnotation));

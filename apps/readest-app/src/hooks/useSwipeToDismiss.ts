@@ -11,16 +11,27 @@ export const useSwipeToDismiss = (
   const panelRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const panelHeight = useRef(1.0);
+  const restoreDrag = useRef<(() => void) | null>(null);
 
   const handleVerticalDragMove = (data: { clientY: number }) => {
     const heightFraction = data.clientY / window.innerHeight;
     const newTop = Math.max(0.0, Math.min(1, heightFraction));
-    panelHeight.current = newTop;
-
     const panel = panelRef.current;
     const overlay = overlayRef.current;
 
     if (panel && overlay) {
+      if (!restoreDrag.current) {
+        const { transition, transform } = panel.style;
+        const opacity = overlay.style.opacity;
+        const height = panelHeight.current;
+        restoreDrag.current = () => {
+          Object.assign(panel.style, { transition, transform });
+          overlay.style.opacity = opacity;
+          panelHeight.current = height;
+          onDragMove?.({ clientY: 0 });
+        };
+      }
+      panelHeight.current = newTop;
       panel.style.transition = 'none';
       panel.style.transform = `translateY(${newTop * 100}%)`;
       overlay.style.opacity = `${1 - heightFraction}`;
@@ -30,6 +41,7 @@ export const useSwipeToDismiss = (
   };
 
   const handleVerticalDragEnd = (data: { velocity: number; clientY: number }) => {
+    restoreDrag.current = null;
     const panel = panelRef.current;
     const overlay = overlayRef.current;
 
@@ -61,6 +73,10 @@ export const useSwipeToDismiss = (
     handleVerticalDragKeyDown,
     handleVerticalDragEnd,
     'row-resize',
+    () => {
+      restoreDrag.current?.();
+      restoreDrag.current = null;
+    },
   );
 
   return { panelRef, overlayRef, panelHeight, handleVerticalDragStart };

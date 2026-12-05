@@ -1,4 +1,6 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import clsx from 'clsx';
+import { usePanelLayout } from '../../hooks/usePanelLayout';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RiQuillPenLine } from 'react-icons/ri';
 
@@ -58,7 +60,7 @@ const Notebook: React.FC = ({}) => {
   const [isSearchBarVisible, setIsSearchBarVisible] = useState(false);
   const [searchResults, setSearchResults] = useState<BookNote[] | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const isMobile = window.innerWidth < 640;
+  const { isMobile, notebook: docked } = usePanelLayout();
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
 
   const {
@@ -71,29 +73,22 @@ const Notebook: React.FC = ({}) => {
       setNotebookVisible(false);
       setIsFullHeightInMobile(isMobile);
     },
-    (data) => setIsFullHeightInMobile(data.clientY < 44),
+    (data) => setIsFullHeightInMobile(data.clientY < Math.max(44, safeAreaInsets?.top ?? 0)),
   );
 
-  const onNavigateEvent = async () => {
-    const { isNotebookPinned } = useNotebookStore.getState();
-    if (!isNotebookPinned) {
-      setNotebookVisible(false);
-    }
-  };
-
   const handleHideNotebook = useCallback(() => {
-    if (!isNotebookPinned) {
+    if (!docked) {
       setNotebookVisible(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNotebookPinned]);
+  }, [docked, setNotebookVisible]);
 
   // Escape goes through the reader's escape stack: the notebook only consumes
   // it while visible, and layers above it (note editor) get first crack.
   useEscapeHandler(
     'notebook',
     (): boolean => {
-      if (!isNotebookVisible || isNotebookPinned) return false;
+      if (!isNotebookVisible || docked) return false;
       handleHideNotebook();
       return true;
     },
@@ -119,12 +114,15 @@ const Notebook: React.FC = ({}) => {
       setNotebookActiveTab(settings.globalReadSettings.notebookActiveTab);
     }
 
-    eventDispatcher.on('navigate', onNavigateEvent);
-    return () => {
-      eventDispatcher.off('navigate', onNavigateEvent);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    eventDispatcher.on('navigate', handleHideNotebook);
+    return () => {
+      eventDispatcher.off('navigate', handleHideNotebook);
+    };
+  }, [handleHideNotebook]);
 
   useEffect(() => {
     if (!isNotebookVisible || notebookNewAnnotation || notebookEditAnnotation) {
@@ -171,7 +169,7 @@ const Notebook: React.FC = ({}) => {
           Date.now(),
         );
         if (placeholder) {
-          const views = getViewsById(bookKey.split('-')[0]!);
+          const views = getViewsById(getBookHashFromKey(bookKey));
           views.forEach((view) => removeBookNoteOverlays(view, placeholder));
           const updatedConfig = updateBooknotes(bookKey, annotations);
           if (updatedConfig) {
@@ -338,7 +336,7 @@ const Notebook: React.FC = ({}) => {
 
   return isNotebookVisible ? (
     <>
-      {!isNotebookPinned && (
+      {!docked && (
         <Overlay
           className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
           onDismiss={handleClickOverlay}
@@ -347,12 +345,12 @@ const Notebook: React.FC = ({}) => {
       <div
         ref={notebookRef}
         className={clsx(
-          'notebook-container right-0 flex min-w-60 select-none flex-col',
+          'notebook-container end-0 flex min-w-60 shrink-0 select-none flex-col',
           'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
-          isNotebookPinned ? 'z-20' : 'z-[45] shadow-2xl',
-          !isNotebookPinned && viewSettings?.isEink && 'border-base-content border-s',
+          docked ? 'z-20' : 'z-[45] shadow-2xl',
+          !docked && viewSettings?.isEink && 'border-base-content border-s',
         )}
         role='group'
         aria-label={_('Notebook')}
@@ -360,7 +358,7 @@ const Notebook: React.FC = ({}) => {
         style={{
           width: isMobile ? '100%' : `${notebookWidth}`,
           maxWidth: isMobile ? '100%' : `${MAX_NOTEBOOK_WIDTH * 100}%`,
-          position: isMobile ? 'fixed' : isNotebookPinned ? 'relative' : 'absolute',
+          position: isMobile ? 'fixed' : docked ? 'relative' : 'absolute',
           paddingTop: `${getPanelTopInset({
             isMobile,
             isFullHeightInMobile,
@@ -371,7 +369,7 @@ const Notebook: React.FC = ({}) => {
         }}
       >
         <style jsx>{`
-          @media (max-width: 640px) {
+          @media (width < 640px) {
             .notebook-container {
               border-top-left-radius: 16px;
               border-top-right-radius: 16px;

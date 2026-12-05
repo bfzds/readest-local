@@ -72,6 +72,7 @@ import {
   withoutWatchedFolderRule,
 } from '@/utils/watchedFolders';
 import { parseOpenWithFiles } from '@/helpers/openWith';
+import { getSharedBookFiles, finishSharedBooks } from '@/helpers/androidSharedBooks';
 import { getUnavailableLibraryRoot, isTauriAppPlatform } from '@/services/environment';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -111,9 +112,12 @@ import { KeyboardShortcutsHelp } from '@/components/KeyboardShortcutsHelp';
 import { BookDetailModal } from '@/components/metadata';
 import { MigrateDataWindow } from './components/MigrateDataWindow';
 import { BackupWindow } from './components/BackupWindow';
-import LanLibrary from './components/LanLibrary';
+import AddDeviceDialog from './components/AddDeviceDialog';
 import { devices, subscribe, usesHostLibrary } from '@/services/lan/session';
 import { LAN_BOOK_ACCEPT_FORMATS, UPLOAD_TOO_LARGE, uploadSelection } from '@/services/lan/library';
+import { registerLanProxyHost } from '@/services/lan/proxy';
+import { getActiveLanDevice } from '@/services/lan/deviceStore';
+import { syncLanDeviceLibrary } from '@/services/lan/deviceSync';
 import { CacheManagerWindow } from './components/CacheManagerWindow';
 import { useDragDropImport } from './hooks/useDragDropImport';
 import { useAppRouter } from '@/hooks/useAppRouter';
@@ -322,6 +326,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     setCheckOpenWithBooks,
     setCheckLastOpenBooks,
     setSelectedBooks,
+    refreshLanLibrary,
   } = useLibraryStore();
   const _ = useTranslation();
   const { selectFiles } = useFileSelector(appService, _);
@@ -382,25 +387,46 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const [showDetailsBook, setShowDetailsBook] = useState<Book | null>(null);
   const [failedImportsModal, setFailedImportsModal] = useState<FailedImport[] | null>(null);
   const [lanOpen, setLanOpen] = useState(false);
-  const [lanGuest, setLanGuest] = useState(false);
   const [lanNotice, setLanNotice] = useState('');
   const lanPickerRef = useRef<HTMLInputElement>(null);
+  const lanSyncInFlight = useRef(new Set<string>());
+  const syncPairedDevices = useCallback(() => {
+    for (const peer of devices()) {
+      if (peer.role !== 'guest' || peer.state !== 'connected' || !peer.link || !peer.deviceId)
+        continue;
+      const syncKey = `${peer.deviceId}:${peer.key}`;
+      if (lanSyncInFlight.current.has(syncKey)) continue;
+      lanSyncInFlight.current.add(syncKey);
+      void syncLanDeviceLibrary(
+        peer.link,
+        { deviceId: peer.deviceId, name: peer.name },
+        refreshLanLibrary,
+      )
+        .catch((error) => console.warn('Failed to sync LAN library', error))
+        .finally(() => lanSyncInFlight.current.delete(syncKey));
+    }
+  }, [refreshLanLibrary]);
   useEffect(() => {
     const open = () => setLanOpen(true);
-    const refreshRole = () => {
-      const guest = usesHostLibrary();
-      setLanGuest(guest);
-      if (guest) open();
+    const changed = () => {
+      refreshLanLibrary();
+      syncPairedDevices();
     };
-    refreshRole();
-    const unsubscribe = subscribe(refreshRole);
+    syncPairedDevices();
+    const unsubscribe = subscribe(changed);
     window.addEventListener('open-lan-library', open);
-    window.addEventListener('storage', refreshRole);
     return () => {
       unsubscribe();
       window.removeEventListener('open-lan-library', open);
-      window.removeEventListener('storage', refreshRole);
     };
+  }, [syncPairedDevices]);
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    void registerLanProxyHost().then((unlisten) => {
+      dispose = unlisten;
+    });
+    return () => dispose?.();
   }, []);
   // 导入被自动归组后"前往查看"时短暂高亮的目标书（几秒后自动清除）；
   // 进入文件夹分组时持久高亮该组的新书（离开分组/切换分组即重算或清除）。
@@ -632,6 +658,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     if (!appService) return;
     const library = await appService.loadLibraryBooks();
     setLibrary(library);
+    syncPairedDevices();
     setLibraryLoaded(true);
   };
 
@@ -1226,7 +1253,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         return;
       }
       let opened = false;
-      if (checkOpenWithBooks) {
+      const sharedId = searchParams?.get('shared');
+      if (sharedId || checkOpenWithBooks) {
         opened = await handleOpenWithBooks(appService, library);
         if (stale()) {
           bail();
@@ -1234,7 +1262,14 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         }
       }
       setCheckOpenWithBooks(opened);
-      if (!opened && checkLastOpenBooks && settings.openLastBooks && !usesHostLibrary()) {
+      const openedWithFiles = opened;
+      if (
+        !opened &&
+        !sharedId &&
+        checkLastOpenBooks &&
+        settings.openLastBooks &&
+        !usesHostLibrary()
+      ) {
         opened = await handleOpenLastBooks(appService, settings.lastOpenBooks, library);
         if (stale()) {
           bail();
@@ -1253,7 +1288,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       // The cold path or the openWith / openLast path may have produced a
       // different `library` reference (intent-imported books) — only then
       // do we commit it.
-      if (!hasCachedLibrary || library !== libraryBooks) {
+      if (!openedWithFiles && (!hasCachedLibrary || library !== libraryBooks)) {
         setLibrary(library);
       }
       setLibraryLoaded(true);
@@ -1261,11 +1296,19 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     };
 
     const handleOpenWithBooks = async (appService: AppService, library: Book[]) => {
-      const openWithFiles = (await parseOpenWithFiles()) || [];
+      const sharedId = searchParams?.get('shared');
+      const openWithFiles = sharedId
+        ? getSharedBookFiles(sharedId)
+        : (await parseOpenWithFiles()) || [];
       if (stale()) return false;
 
       if (openWithFiles.length > 0) {
-        return await processOpenWithFiles(appService, openWithFiles, library);
+        try {
+          return await processOpenWithFiles(appService, openWithFiles, library);
+        } finally {
+          if (sharedId && !stale() && finishSharedBooks(sharedId))
+            setPendingNavigationBookIds(null);
+        }
       }
       return false;
     };
@@ -2310,7 +2353,48 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
   const handleBookDelete = (deleteAction: DeleteAction) => {
     return async (book: Book) => {
-      if (usesHostLibrary()) return false;
+      if (book.lanSource) {
+        const source = book.lanSource;
+        const active = getActiveLanDevice(source.deviceId);
+        if (!active) {
+          eventDispatcher.dispatch('toast', {
+            message: _('Connect to {{device}} before removing this book.', {
+              device: source.deviceName,
+            }),
+            type: 'error',
+          });
+          return false;
+        }
+        try {
+          await active.link.request('remove', {
+            id: source.bookId,
+            previous: book.title,
+          });
+          await syncLanDeviceLibrary(
+            active.link,
+            { deviceId: source.deviceId, name: active.name },
+            refreshLanLibrary,
+          );
+          eventDispatcher.dispatch('toast', {
+            message: _('Removed from {{device}}: {{title}}', {
+              device: active.name,
+              title: book.title,
+            }),
+            type: 'info',
+            timeout: 2000,
+          });
+          return true;
+        } catch {
+          eventDispatcher.dispatch('toast', {
+            message: _('Failed to remove book from {{device}}: {{title}}', {
+              device: active.name,
+              title: book.title,
+            }),
+            type: 'error',
+          });
+          return false;
+        }
+      }
       const deletionMessages: Partial<Record<DeleteAction, string>> = {
         both: _('Book deleted: {{title}}', { title: book.title }),
         local: _('Deleted local copy of the book: {{title}}', { title: book.title }),
@@ -2357,7 +2441,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleUpdateMetadata = async (book: Book, metadata: BookMetadata, tags: string[]) => {
-    if (usesHostLibrary()) return;
+    if (book.lanSource) {
+      const updatedBook = getBookWithUpdatedMetadata(book, metadata, tags);
+      await updateBook(envConfig, { ...updatedBook, lanSource: book.lanSource });
+      return;
+    }
     // Build a NEW book object instead of mutating `book` in place. <BookCover>
     // is memoized and compares fields off the book, so mutating the existing
     // object (which React holds as the previous snapshot) makes the comparator
@@ -2370,7 +2458,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           metadata.coverImageBlobUrl || metadata.coverImageUrl,
           metadata.coverImageFile,
         );
+        if (metadata.coverImageFile && appService) {
+          updatedBook.coverImageUrl = await appService.generateCoverImageUrl(updatedBook);
+        }
       } catch (error) {
+        updatedBook.coverImageUrl = book.coverImageUrl;
         console.warn('Failed to update cover image:', error);
       }
     }
@@ -2994,11 +3086,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     });
   };
 
-  const handleSetSelectMode = (selectMode: boolean) => {
+  const handleSetSelectMode = useCallback((selectMode: boolean) => {
     setIsSelectMode(selectMode);
     setIsSelectAll(false);
     setIsSelectNone(false);
-  };
+  }, []);
 
   const updateLibrarySearchUrl = (
     target: LibrarySearchTarget,
@@ -3120,13 +3212,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // 白屏占位只在「open-with/open-last 导航确实在途」时出现；一旦 pending
   // 被消费（导航发生或失败），占位立即退出，避免误置标记把整页卡成空白。
   // （awaitingInitNavigation 本身在状态声明处算好，见上面的注释。）
-  if (!appService || !insets || (!lanGuest && awaitingInitNavigation)) {
+  if (!appService || !insets || awaitingInitNavigation) {
     return <div className='full-height bg-base-200' />;
   }
 
   const showBookshelf = libraryLoaded || libraryBooks.length > 0;
 
-  const localLibrary = lanGuest ? null : (
+  const localLibrary = (
     <div
       ref={pageRef}
       aria-label={_('Your Library')}
@@ -3540,9 +3632,10 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           if (usesHostLibrary() && files.length) void importToHost(appService, files);
         }}
       />
-      {(lanOpen || lanGuest) && (
-        <LanLibrary
+      {lanOpen && (
+        <AddDeviceDialog
           notice={lanNotice}
+          onDevicesChanged={refreshLanLibrary}
           close={() => {
             setLanNotice('');
             setLanOpen(false);

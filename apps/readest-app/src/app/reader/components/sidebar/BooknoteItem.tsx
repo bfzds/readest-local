@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import clsx from 'clsx';
 import dayjs from 'dayjs';
 import React, { useMemo, useRef, useState } from 'react';
@@ -108,7 +109,7 @@ const BooknoteItem: React.FC<BooknoteItemProps> = ({
     booknotes.forEach((item) => {
       if (item.id === note.id) {
         item.deletedAt = Date.now();
-        const views = getViewsById(bookKey.split('-')[0]!);
+        const views = getViewsById(getBookHashFromKey(bookKey));
         views.forEach((view) => removeBookNoteOverlays(view, item));
       }
     });
@@ -124,7 +125,7 @@ const BooknoteItem: React.FC<BooknoteItemProps> = ({
   };
 
   const handleCopyLink = () => {
-    const bookHash = item.bookHash || bookKey.split('-')[0]!;
+    const bookHash = item.bookHash || getBookHashFromKey(bookKey);
     const url = buildAnnotationAppUrl({ bookHash, noteId: item.id, cfi: item.cfi });
     const linkLabel = item.page
       ? _('Page: {{number}}', { number: item.page })
@@ -169,7 +170,7 @@ const BooknoteItem: React.FC<BooknoteItemProps> = ({
     const transition = decideNoteBubbleTransition(existing.note, nextNote);
     const updated: BookNote = { ...existing, note: nextNote, updatedAt: Date.now() };
     booknotes[existingIndex] = updated;
-    applyNoteBubbleTransition(getViewsById(bookKey.split('-')[0]!), updated, transition);
+    applyNoteBubbleTransition(getViewsById(getBookHashFromKey(bookKey)), updated, transition);
     const updatedConfig = updateBooknotes(bookKey, booknotes);
     if (updatedConfig) {
       saveConfig(envConfig, bookKey, updatedConfig, settings);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { MdClose } from 'react-icons/md';
 import { useTranslation } from '@/hooks/useTranslation';
 import { TTSHighlightGranularity } from '@/services/tts/types';
@@ -34,6 +34,7 @@ const TTSHighlightStyleEditor: React.FC<TTSHighlightStyleEditorProps> = ({
   onCustomColorsChange,
 }) => {
   const _ = useTranslation();
+  const [editing, setEditing] = useState(false);
 
   const defaultQuickColors = [
     { color: '#FFD700', label: 'Gold' },
@@ -60,6 +61,7 @@ const TTSHighlightStyleEditor: React.FC<TTSHighlightStyleEditorProps> = ({
 
   const handleDeleteCustomColor = (colorToDelete: string) => {
     const updatedColors = customColors.filter((c) => c !== colorToDelete);
+    if (!updatedColors.length) setEditing(false);
     onCustomColorsChange(updatedColors);
   };
 
@@ -108,8 +110,10 @@ const TTSHighlightStyleEditor: React.FC<TTSHighlightStyleEditorProps> = ({
           {defaultQuickColors.map(({ color: quickColor }) => (
             <button
               key={quickColor}
+              type='button'
+              aria-label={quickColor}
               onClick={() => onColorChange(quickColor)}
-              className={`border-base-300 h-7 w-7 rounded-full border-2 transition-transform hover:scale-110 ${
+              className={`touch-control border-base-300 h-7 w-7 rounded-full border-2 ${
                 color === quickColor ? 'ring-2 ring-indigo-500 ring-offset-1' : ''
               }`}
               style={{ backgroundColor: quickColor }}
@@ -117,24 +121,39 @@ const TTSHighlightStyleEditor: React.FC<TTSHighlightStyleEditorProps> = ({
           ))}
 
           {customColors.map((customColor) => (
-            <div key={customColor} className='group relative'>
+            <div key={customColor} className='flex flex-col items-center gap-2'>
               <button
+                type='button'
+                aria-label={customColor}
                 onClick={() => onColorChange(customColor)}
-                className={`border-base-300 h-7 w-7 rounded-full border-2 transition-transform hover:scale-110 ${
+                className={`touch-control border-base-300 h-7 w-7 rounded-full border-2 ${
                   color === customColor ? 'ring-2 ring-indigo-500 ring-offset-1' : ''
                 }`}
                 style={{ backgroundColor: customColor }}
               />
-              <button
-                onClick={() => handleDeleteCustomColor(customColor)}
-                aria-label={_('Delete')}
-                className='absolute -end-1 -top-1 rounded-full bg-red-500 p-0.5 text-white opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-100 focus-visible:opacity-100'
-                title={_('Delete')}
-              >
-                <MdClose size={12} />
-              </button>
+              {editing && (
+                <button
+                  type='button'
+                  onClick={() => handleDeleteCustomColor(customColor)}
+                  aria-label={`${_('Delete')} ${customColor}`}
+                  className='btn btn-ghost btn-square size-11 text-error eink-bordered'
+                  title={_('Delete')}
+                >
+                  <MdClose size={20} />
+                </button>
+              )}
             </div>
           ))}
+          {customColors.length > 0 && (
+            <button
+              type='button'
+              aria-pressed={editing}
+              className='btn btn-ghost min-h-11'
+              onClick={() => setEditing(!editing)}
+            >
+              {editing ? _('Done') : _('Edit')}
+            </button>
+          )}
         </div>
       </SettingsRow>
     </BoxedList>

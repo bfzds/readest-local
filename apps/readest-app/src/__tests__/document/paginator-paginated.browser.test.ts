@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import { DocumentLoader } from '@/libs/document';
 import type { BookDoc } from '@/libs/document';
 import type { FoliateView, Renderer } from '@/types/view';
+import { applyReadingLayout } from '@/utils/config';
+import { getDefaultViewSettings } from '@/services/settingsService';
+import type { FileSystem } from '@/types/system';
 
 // Vite serves fixture files; fetch the EPUB at runtime in the browser.
 const EPUB_URL = new URL('../fixtures/data/sample-alice.epub', import.meta.url).href;
@@ -105,6 +108,66 @@ describe('Paginator multi-view architecture (browser)', () => {
   });
 
   describe('Initial state', () => {
+    it.each([
+      'paginated',
+      'scrolled',
+    ])('keeps the current paragraph visible across cell resizes in %s flow', async (flow) => {
+      const settings = {
+        ...getDefaultViewSettings({ fs: {} as FileSystem, isEink: false, isAppDataSandbox: false }),
+        maxColumnCount: 2,
+        scrolled: flow === 'scrolled',
+      };
+      paginator = createPaginator();
+      paginator.style.width = '1120px';
+      paginator.setAttribute('flow', flow);
+      paginator.setAttribute('no-continuous-scroll', '');
+      paginator.open(book);
+      const index = book.sections!.reduce(
+        (biggest, section, i, sections) => (section.size > sections[biggest]!.size ? i : biggest),
+        0,
+      );
+      const measure = () =>
+        applyReadingLayout(paginator, settings, paginator.getBoundingClientRect());
+      measure();
+      const settled = waitForStabilized(paginator);
+      await paginator.goTo({ index });
+      await settled;
+      const doc = paginator.getContents().find((content) => content.index === index)!.doc;
+      const paragraphs = [...doc.querySelectorAll('p')].filter(
+        (p) => p.textContent.trim().length > 40,
+      );
+      expect(paragraphs.length).toBeGreaterThan(4);
+      const target = doc.createRange();
+      const walker = doc.createTreeWalker(
+        paragraphs[Math.floor(paragraphs.length / 2)]!,
+        NodeFilter.SHOW_TEXT,
+      );
+      let text = walker.nextNode();
+      while (text && !text.textContent?.trim()) text = walker.nextNode();
+      expect(text).not.toBeNull();
+      target.setStart(text!, text!.textContent!.search(/\S/));
+      target.setEnd(text!, target.startOffset + 1);
+      await paginator.goTo({ index, anchor: () => target });
+      const frame = doc.defaultView!.frameElement!;
+      for (const width of [1120, 560, 1120]) {
+        paginator.style.width = `${width}px`;
+        measure();
+        for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+        expect(paginator.getAttribute('max-column-count')).toBe(width === 560 ? '1' : '2');
+        const rect = target.getBoundingClientRect();
+        const iframe = frame.getBoundingClientRect();
+        const cell = paginator.getBoundingClientRect();
+        expect(iframe.left + rect.left, `paragraph x at ${width}px`).toBeGreaterThanOrEqual(
+          cell.left - 2,
+        );
+        expect(iframe.left + rect.left).toBeLessThan(cell.right);
+        expect(iframe.top + rect.bottom, `paragraph y at ${width}px`).toBeGreaterThanOrEqual(
+          cell.top,
+        );
+        expect(iframe.top + rect.top).toBeLessThan(cell.bottom);
+      }
+    });
+
     it('should expose primaryIndex as -1 before any section is loaded', () => {
       paginator = createPaginator();
       paginator.open(book);

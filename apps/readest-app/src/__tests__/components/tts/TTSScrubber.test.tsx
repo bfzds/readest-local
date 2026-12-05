@@ -74,6 +74,19 @@ describe('TTSScrubber', () => {
     expect(screen.getByText('-1:30')).toBeTruthy();
   });
 
+  test('cancelling a drag restores playback without seeking on a later release', () => {
+    const onSeek = vi.fn();
+    render(
+      <TTSScrubber bookKey='b1' isEink={false} onSeek={onSeek} onGetPlaybackInfo={makeGet(10)} />,
+    );
+    const slider = screen.getByRole('slider') as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: '50' } });
+    fireEvent.touchCancel(slider);
+    fireEvent.pointerUp(slider);
+    expect(slider.value).toBe('10');
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
   test('paints played and buffered regions into the track gradient', () => {
     render(
       <TTSScrubber

@@ -194,6 +194,16 @@ describe('useBrightnessGesture (listener-level)', () => {
     expect(paginator).toHaveBeenCalled();
   });
 
+  it('recognizes the window edge in split screen and never persists a cancelled swipe', () => {
+    const { target, getApi } = setup();
+    dispatchTouch(target, 'touchstart', [{ ...point(10, 500), screenX: 700 }]);
+    dispatchTouch(target, 'touchmove', [{ ...point(10, 420), screenX: 700 }]);
+    expect(getApi().overlayVisible).toBe(true);
+    dispatchTouch(target, 'touchcancel', []);
+    expect(getApi().overlayVisible).toBe(false);
+    expect(h.saveSysSettings).not.toHaveBeenCalled();
+  });
+
   it('does not hijack an in-progress text selection', () => {
     const { doc, target, paginator } = setup();
     setSelection(doc, false);

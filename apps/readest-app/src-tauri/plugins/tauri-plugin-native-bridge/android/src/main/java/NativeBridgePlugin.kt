@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
@@ -19,9 +20,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.view.View
 import android.view.KeyEvent
-import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.WindowInsetsController
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -59,6 +58,12 @@ import org.json.JSONArray
 import java.io.*
 import kotlin.math.abs
 import kotlinx.coroutines.*
+
+@InvokeArg
+class LanHostArgs { var active: Boolean = false }
+
+@InvokeArg
+class LanPowerArgs { var request: Boolean = false }
 
 @InvokeArg
 class AuthRequestArgs {
@@ -219,6 +224,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     // Cancelled in onDestroy so in-flight work can't resolve into — or leak —
     // a dead Activity.
     private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var pendingFolderPickerInvoke: Invoke? = null
+    private var pendingStorageInvoke: Invoke? = null
 
     private var sensorManager: SensorManager? = null
     private var ambientLightListening = false
@@ -243,10 +250,49 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     }
 
     override fun onDestroy() {
+        LanLibraryService.setActive(activity, false)
         stopAmbientLightUpdatesInternal()
+        pendingFolderPickerInvoke?.reject("Folder picker closed with activity; select the folder again")
+        pendingFolderPickerInvoke = null
+        pendingStorageInvoke?.reject("Storage permission request interrupted")
+        pendingStorageInvoke = null
         pluginScope.cancel()
         activity.application.unregisterActivityLifecycleCallbacks(lifecycleCallbacks)
-        instance = null
+        if (instance === this) {
+            SelectionMenuSuppressor.suppressed = false
+            instance = null
+        }
+    }
+
+    @Command
+    fun lan_power_access(invoke: Invoke) {
+        val request = invoke.parseArgs(LanPowerArgs::class.java).request
+        activity.runOnUiThread {
+            try {
+                val allowed = activity.getSystemService(android.os.PowerManager::class.java)
+                    .isIgnoringBatteryOptimizations(activity.packageName)
+                if (request && !allowed) {
+                    activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${activity.packageName}")))
+                }
+                invoke.resolve(JSObject().apply { put("allowed", allowed) })
+            } catch (e: Exception) {
+                invoke.reject("Could not open battery settings", e)
+            }
+        }
+    }
+
+    @Command
+    fun set_lan_host_active(invoke: Invoke) {
+        val active = invoke.parseArgs(LanHostArgs::class.java).active
+        activity.runOnUiThread {
+            try {
+                LanLibraryService.setActive(activity, active)
+                invoke.resolve()
+            } catch (e: Exception) {
+                invoke.reject("Cannot start LAN library sharing", e)
+            }
+        }
     }
 
     companion object {
@@ -255,7 +301,6 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         private const val FILE_PICKER_REQUEST_CODE = 1003
         var pendingInvoke: Invoke? = null
         private var pendingAuthCallbackTarget: OAuthCallbackTarget? = null
-        var pendingFolderPickerInvoke: Invoke? = null
         // A file-picker result can be delivered to a MainActivity that was
         // recreated after the process died behind the system picker (#1217).
         // onActivityResult then fires before Tauri has instantiated this
@@ -628,106 +673,49 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     @Command
     fun set_system_ui_visibility(invoke: Invoke) {
         val args = invoke.parseArgs(SetSystemUIVisibilityRequestArgs::class.java)
-        val visible = args.visible ?: false
-        var isDarkMode = args.darkMode ?: false
-        val ret = JSObject()
-        try {
-            val window = activity.window
-            val decorView = window.decorView
-            if (!visible) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    window.attributes.layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        activity.runOnUiThread {
+            val result = JSObject()
+            try {
+                val window = activity.window
+                val visible = args.visible == true
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                if (!visible && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
                 }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                @Suppress("DEPRECATION")
-                window.setDecorFitsSystemWindows(false)
-                val controller = window.insetsController
-                if (controller != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    } else {
-                        val compatController = WindowCompat.getInsetsController(window, decorView)
-                        compatController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    }
-
-                    if (isDarkMode) {
-                        controller.setSystemBarsAppearance(
-                            0,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        )
-                    } else {
-                        controller.setSystemBarsAppearance(
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        )
-                    }
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    isAppearanceLightStatusBars = args.darkMode != true
                     if (visible) {
-                        controller.show(WindowInsets.Type.statusBars())
-                        controller.hide(WindowInsets.Type.navigationBars())
+                        show(WindowInsetsCompat.Type.statusBars())
+                        hide(WindowInsetsCompat.Type.navigationBars())
                     } else {
-                        controller.hide(WindowInsets.Type.systemBars())
+                        hide(WindowInsetsCompat.Type.systemBars())
                     }
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val compatController = WindowCompat.getInsetsController(window, decorView)
-                compatController.let {
-                    it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    if (!isDarkMode) {
-                        it.isAppearanceLightStatusBars = true
-                    } else {
-                        it.isAppearanceLightStatusBars = false
-                    }
-                    if (visible) {
-                        it.show(WindowInsetsCompat.Type.statusBars())
-                        it.hide(WindowInsetsCompat.Type.navigationBars())
-                    } else {
-                        it.hide(WindowInsetsCompat.Type.systemBars())
-                    }
-                }
-            } else {
                 @Suppress("DEPRECATION")
-                decorView.systemUiVisibility = buildList {
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-                    add(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
-                    add(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
-
-                    if (!visible) {
-                        add(View.SYSTEM_UI_FLAG_FULLSCREEN)
-                    }
-                    if (visible && !isDarkMode) {
-                        add(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
-                    }
-                }.reduce { acc, flag -> acc or flag }
+                window.statusBarColor = Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = Color.TRANSPARENT
+                result.put("success", true)
+            } catch (e: Exception) {
+                result.put("success", false)
+                result.put("error", e.message)
             }
-            @Suppress("DEPRECATION")
-            window.statusBarColor = Color.TRANSPARENT
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = Color.TRANSPARENT
-            ret.put("success", true)
-        } catch (e: Exception) {
-            ret.put("success", false)
-            ret.put("error", e.message)
+            invoke.resolve(result)
         }
-        invoke.resolve(ret)
     }
 
     @Command
     fun get_status_bar_height(invoke: Invoke) {
         val ret = JSObject()
         try {
-            val resourceId = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
-            val height = if (resourceId > 0) {
-                activity.resources.getDimensionPixelSize(resourceId)
-            } else {
-                0
-            }
-            ret.put("height", height)
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+            val pixels = insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+            ret.put("height", Math.round(pixels / activity.resources.displayMetrics.density))
         } catch (e: Exception) {
-            ret.put("height", -1)
+            ret.put("height", 0)
             ret.put("error", e.message)
         }
         invoke.resolve(ret)
@@ -853,7 +841,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
             if (windowInsets != null) {
                 val insets = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.displayCutout()
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 )
                 val density = activity.resources.displayMetrics.density
                 ret.put("top", insets.top / density)
@@ -1109,6 +1097,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 if (pathParts.isNotEmpty()) {
                     result.put("path", pathParts[0])
                     invoke.resolve(result)
+                    return
                 }
             }
         }
@@ -1118,51 +1107,47 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
     @Command
     fun request_manage_storage_permission(invoke: Invoke) {
-        val ret = JSObject()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (!Environment.isExternalStorageManager()) {
-                try {
-                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                    intent.data = Uri.parse("package:${activity.packageName}")
-                    activity.startActivityForResult(intent, REQUEST_MANAGE_STORAGE)
-                    ret.put("manageStorage", "denied")
-                    invoke.resolve(ret)
-                } catch (e: Exception) {
-                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    activity.startActivity(intent)
-                    ret.put("manageStorage", "denied")
-                    invoke.resolve(ret)
-                }
-            } else {
-                ret.put("manageStorage", "granted")
-                invoke.resolve(ret)
-            }
-        } else {
-            val readPermission = ContextCompat.checkSelfPermission(
-                activity,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            )
-            val writePermission = ContextCompat.checkSelfPermission(
-                activity,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            )
-            if (readPermission == PackageManager.PERMISSION_GRANTED &&
-                writePermission == PackageManager.PERMISSION_GRANTED) {
-                ret.put("manageStorage", "granted")
-                invoke.resolve(ret)
-            } else {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(
-                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    ),
-                    REQUEST_MANAGE_STORAGE
-                )
-                ret.put("manageStorage", "prompt")
-                invoke.resolve(ret)
-            }
+        if (pendingStorageInvoke != null) {
+            invoke.reject("Storage permission request already open")
+            return
         }
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val permissions = if (modern) arrayOf(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
+            else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        try {
+            @Suppress("DEPRECATION")
+            val declared = activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS)
+                .requestedPermissions.orEmpty()
+            if (hasStoragePermission() || !permissions.all { it in declared }) {
+                resolveStoragePermission(invoke)
+                return
+            }
+            pendingStorageInvoke = invoke
+            if (modern) {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${activity.packageName}"))
+                activity.startActivityForResult(intent, REQUEST_MANAGE_STORAGE)
+            } else ActivityCompat.requestPermissions(activity, permissions, REQUEST_MANAGE_STORAGE)
+        } catch (e: Exception) {
+            pendingStorageInvoke = null
+            invoke.reject("Cannot request storage permission: ${e.message}")
+        }
+    }
+
+    private fun hasStoragePermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+        else listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            .all { ContextCompat.checkSelfPermission(activity, it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun resolveStoragePermission(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("manageStorage", if (hasStoragePermission()) "granted" else "denied") })
+    }
+
+    fun finishStoragePermissionRequest(requestCode: Int) {
+        if (requestCode != REQUEST_MANAGE_STORAGE) return
+        val invoke = pendingStorageInvoke ?: return
+        pendingStorageInvoke = null
+        resolveStoragePermission(invoke)
     }
 
     @Command
@@ -1251,7 +1236,9 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     }
 
     fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == FOLDER_PICKER_REQUEST_CODE) {
+        if (requestCode == REQUEST_MANAGE_STORAGE) {
+            finishStoragePermissionRequest(requestCode)
+        } else if (requestCode == FOLDER_PICKER_REQUEST_CODE) {
             val invoke = pendingFolderPickerInvoke
             if (invoke != null) {
                 pendingFolderPickerInvoke = null
@@ -1333,8 +1320,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                         val (parent, prefix) = pending.removeLast()
                         if (!seen.add(parent)) continue
                         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
-                        val cursor = resolver.query(children, columns, null, null, null)
-                            ?: throw IOException("Cannot read folder")
+                        val cursor = readReadyChildren(children, columns)
                         cursor.use {
                             while (it.moveToNext()) {
                                 val id = it.getString(0) ?: continue
@@ -1351,17 +1337,41 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                                     })
                                 }
                             }
-                            if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
-                                it.extras.containsKey(DocumentsContract.EXTRA_ERROR)) throw IOException("Folder provider is not ready")
                         }
                     }
                     files
                 }
                 invoke.resolve(JSObject().apply { put("files", files) })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 invoke.reject("Cannot read folder: ${e.message}")
             }
         }
+    }
+
+    private suspend fun readReadyChildren(children: Uri, columns: Array<String>): Cursor {
+        var waitMs = 200L
+        repeat(7) { attempt ->
+            currentCoroutineContext().ensureActive()
+            val cursor = activity.contentResolver.query(children, columns, null, null, null)
+                ?: throw IOException("Cannot read folder")
+            try {
+                if (cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+                    throw IOException("Folder provider reported an error")
+                }
+                if (!cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) return cursor
+            } catch (e: Exception) {
+                cursor.close()
+                throw e
+            }
+            cursor.close()
+            if (attempt < 6) {
+                delay(waitMs)
+                waitMs = minOf(waitMs * 2, 1600L)
+            }
+        }
+        throw IOException("Folder provider is still loading; try again")
     }
 
     fun triggerEvent(eventName: String, payload: JSObject) {
@@ -1837,8 +1847,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 return@runOnUiThread
             }
             val captureScale = minOf(density, 2f)
-            val destWidth = (args.width * captureScale).toInt()
-            val destHeight = (args.height * captureScale).toInt()
+            val destWidth = (args.width * captureScale).toInt().coerceAtLeast(1)
+            val destHeight = (args.height * captureScale).toInt().coerceAtLeast(1)
             val bitmap = Bitmap.createBitmap(destWidth, destHeight, Bitmap.Config.ARGB_8888)
             try {
                 PixelCopy.request(
@@ -1850,14 +1860,21 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                             // Encode off the main thread; ~100ms of work for
                             // a full-screen 2x JPEG.
                             pluginScope.launch {
-                                val data = withContext(Dispatchers.IO) {
-                                    val out = ByteArrayOutputStream()
-                                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                try {
+                                    val data = withContext(Dispatchers.IO) {
+                                        val out = ByteArrayOutputStream()
+                                        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out))
+                                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                    }
+                                    invoke.resolve(JSObject().put("data", data))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    invoke.reject("Snapshot encoding failed: ${e.message}")
                                 }
-                                invoke.resolve(JSObject().put("data", data))
-                            }
+                            }.invokeOnCompletion { bitmap.recycle() }
                         } else {
+                            bitmap.recycle()
                             invoke.reject("PixelCopy failed: $result")
                         }
                     },
@@ -1865,6 +1882,7 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
                 )
             } catch (e: IllegalArgumentException) {
                 // Thrown when the rect falls outside the window bounds.
+                bitmap.recycle()
                 invoke.reject("Capture region out of bounds: ${e.message}")
             }
         }

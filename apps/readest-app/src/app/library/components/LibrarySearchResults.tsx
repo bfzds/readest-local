@@ -155,7 +155,7 @@ const ResultGroupMatches = memo(
               type='button'
               className={clsx(
                 'not-eink:transition-colors mx-1.5 block w-[calc(100%-0.75rem)] rounded-lg px-2.5 py-2 text-start duration-150',
-                'hover:bg-base-200/60 focus-visible:ring-base-content/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset',
+                'hover:bg-base-200/60 active:bg-base-300 focus-visible:ring-base-content/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset',
                 'eink:border-base-content/25 eink:border-t eink:first:border-t-0 eink:rounded-none',
               )}
               onClick={() => onSelectResult(book, match)}

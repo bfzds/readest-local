@@ -108,8 +108,21 @@ describe('LAN invitations', () => {
     });
     await vi.advanceTimersByTimeAsync(100);
     expect([...server.devices(), ...client.devices()]).toEqual([]);
+    expect(host.peer).toMatchObject({ failure: 'expired' });
+    expect(guest.peer).toMatchObject({ failure: 'expired' });
     await expect(server.accept(host.peer, guest.ticket)).rejects.toThrow('expired');
     await expect(client.join(host.ticket, 'Guest')).rejects.toThrow('expired');
+  });
+
+  it('keeps the failure on the selected peer after freeing the connection for a retry', async () => {
+    const tablet = newSession();
+    const first = await tablet.invite({} as AppService, 'Tablet');
+    (first.peer.pc as unknown as Connection).setState('failed');
+    expect(first.peer).toMatchObject({ state: 'closed', failure: 'connection' });
+    expect(tablet.devices()).toEqual([]);
+    const next = await tablet.invite({} as AppService, 'Tablet');
+    tablet.disconnect(next.peer);
+    expect(next.peer.failure).toBeUndefined();
   });
 
   it('ignores a reply for another pending invitation and still accepts each correct reply', async () => {
@@ -131,6 +144,7 @@ describe('LAN invitations', () => {
     const value = {
       protocol: PROTOCOL,
       name: 'Guest',
+      deviceId: crypto.randomUUID(),
       description: { type: 'offer', sdp: applicationSdp + publicCandidate + '\r\n' },
       expires: Date.now() + INVITATION_TTL,
       invitation: crypto.randomUUID(),
@@ -173,10 +187,10 @@ describe('LAN connections', () => {
     expect(first.peer.state).toBe('closed');
     expect(second.peer.state).toBe('connected');
     expect(secondGuest.devices()).toContain(second.peer);
-    expect(firstGuest.usesHostLibrary()).toBe(true);
+    expect(firstGuest.usesHostLibrary()).toBe(false);
   });
 
-  it('requires an explicit switch to move between sharing and joining, including after restart', async () => {
+  it('keeps the local library available while pairing and after restart', async () => {
     const service = {} as AppService;
     const storage = new Map<string, string>();
     const device = newSession(storage);
@@ -191,14 +205,11 @@ describe('LAN connections', () => {
     const pc = guest.peer.pc as unknown as Connection;
     pc.ondatachannel?.({ channel: pc.channel.asDataChannel() });
     pc.channel.open();
-    expect(device.usesHostLibrary()).toBe(true);
+    expect(device.usesHostLibrary()).toBe(false);
     device.disconnect(guest.peer);
 
     const restarted = newSession(storage);
     expect(restarted.devices()).toEqual([]);
-    expect(restarted.usesHostLibrary()).toBe(true);
-    await expect(restarted.invite(service, 'Device')).rejects.toThrow('local library');
-    restarted.leaveHostLibrary();
     expect(restarted.usesHostLibrary()).toBe(false);
     await expect(restarted.invite(service, 'Device')).resolves.toHaveProperty('ticket');
   });

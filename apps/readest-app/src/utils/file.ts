@@ -69,15 +69,25 @@ export class NativeFile extends File implements ClosableFile {
   #order: number[] = [];
   #cache: Map<number, ArrayBuffer> = new Map();
   #pendingReads: Map<string, Promise<ArrayBuffer>> = new Map();
+  #closing?: Promise<void>;
+  #releaseCopy?: () => Promise<void>;
 
-  constructor(fp: string, name?: string, baseDir: BaseDirectory | null = null, type = '') {
+  constructor(
+    fp: string,
+    name?: string,
+    baseDir: BaseDirectory | null = null,
+    type = '',
+    releaseCopy?: () => Promise<void>,
+  ) {
     super([], name || fp, { type });
     this.#fp = fp;
     this.#baseDir = baseDir;
     this.#name = name || fp;
+    this.#releaseCopy = releaseCopy;
   }
 
   async open() {
+    this.#closing = undefined;
     this.#handle = await open(this.#fp, this.#baseDir ? { baseDir: this.#baseDir } : undefined);
     const stats = await this.#handle.stat();
     this.#size = stats.size;
@@ -86,12 +96,18 @@ export class NativeFile extends File implements ClosableFile {
   }
 
   async close() {
-    if (this.#handle) {
-      await this.#handle.close();
+    return (this.#closing ??= this.#close());
+  }
+
+  async #close() {
+    try {
+      await this.#handle?.close();
+    } finally {
       this.#handle = null;
+      this.#cache.clear();
+      this.#order = [];
+      await this.#releaseCopy?.();
     }
-    this.#cache.clear();
-    this.#order = [];
   }
 
   override get name() {

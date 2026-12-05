@@ -329,6 +329,8 @@ export const useTouchEvent = (bookKey: string) => {
     layeredTurnCandidateRef.current = false;
     const t0 = e.targetTouches[0] as IframeTouch | undefined;
     const t1 = e.targetTouches[1] as IframeTouch | undefined;
+    const activeTouches = 'touches' in e ? e.touches.length : e.targetTouches.length;
+    if (activeTouches === 1) reflowableMultiTouchRef.current = false;
     if (reflowableMultiTouchRef.current) {
       cancelLayeredTurnTouch(bookKey);
       return;

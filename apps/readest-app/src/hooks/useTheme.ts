@@ -2,13 +2,16 @@ import { useEffect, useRef } from 'react';
 import { useThemeStore } from '@/store/themeStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { themes, applyCustomTheme, Palette } from '@/styles/themes';
+import { useEnv } from '@/context/EnvContext';
+import { setSystemUIVisibility } from '@/utils/bridge';
 
 type UseThemeProps = {
   systemUIVisible?: boolean;
   appThemeColor?: keyof Palette;
 };
 
-export const useTheme = ({ appThemeColor = 'base-100' }: UseThemeProps = {}) => {
+export const useTheme = ({ appThemeColor = 'base-100', systemUIVisible }: UseThemeProps = {}) => {
+  const { appService } = useEnv();
   const { settings } = useSettingsStore();
   const isEink = settings?.globalViewSettings?.isEink;
   const isColorEink = settings?.globalViewSettings?.isColorEink;
@@ -17,6 +20,23 @@ export const useTheme = ({ appThemeColor = 'base-100' }: UseThemeProps = {}) => 
   const { themeColor, isDarkMode, updateAppTheme } = useThemeStore();
 
   const useFallbackColors = useRef(false);
+
+  useEffect(() => {
+    if (!appService?.hasSafeAreaInset || systemUIVisible === undefined) return;
+    let active = true;
+    void setSystemUIVisibility({ visible: systemUIVisible, darkMode: isDarkMode })
+      .then((result) => {
+        if (!active || result.error) return;
+        const theme = useThemeStore.getState();
+        if (systemUIVisible) theme.showSystemUI();
+        else theme.dismissSystemUI();
+        window.dispatchEvent(new Event('system-ui-changed'));
+      })
+      .catch((error) => console.warn('Could not update system bars', error));
+    return () => {
+      active = false;
+    };
+  }, [appService, systemUIVisible, isDarkMode]);
 
   useEffect(() => {
     updateAppTheme(appThemeColor);

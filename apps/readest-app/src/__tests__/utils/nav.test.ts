@@ -15,10 +15,17 @@ vi.mock('@tauri-apps/api/window', () => ({
   }),
 }));
 
+const windowEvents = vi.hoisted(() => ({ creationError: false }));
 vi.mock('@tauri-apps/api/webviewWindow', () => {
-  const mockOnce = vi.fn();
+  const mockOnce = vi.fn(async (event: string, fn: (e?: { payload: string }) => void) => {
+    if (!windowEvents.creationError && event === 'tauri://created') fn();
+    if (windowEvents.creationError && event === 'tauri://error')
+      fn({ payload: 'window unavailable' });
+  });
   const ctor = vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     this['once'] = mockOnce;
+    this['show'] = vi.fn().mockResolvedValue(undefined);
+    this['setFocus'] = vi.fn().mockResolvedValue(undefined);
   }) as unknown as { getByLabel: ReturnType<typeof vi.fn> };
   ctor.getByLabel = vi.fn();
   return { WebviewWindow: ctor };
@@ -75,6 +82,7 @@ function makeAppService(isMacOS = false) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  windowEvents.creationError = false;
 
   // Reset default environment mock returns
   vi.mocked(isTauriAppPlatform).mockReturnValue(false);
@@ -289,6 +297,12 @@ describe('navigateToUpdatePassword', () => {
 });
 
 describe('showReaderWindow', () => {
+  test('propagates a native window creation failure to the opening caller', async () => {
+    windowEvents.creationError = true;
+    await expect(showReaderWindow(makeAppService() as never, ['book1'])).rejects.toThrow(
+      'window unavailable',
+    );
+  });
   test('creates a new WebviewWindow with correct URL', async () => {
     const appService = makeAppService();
     await showReaderWindow(appService as never, ['book1', 'book2']);

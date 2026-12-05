@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import React from 'react';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { MdBookmarkBorder } from 'react-icons/md';
 import { IoIosList } from 'react-icons/io';
 import { PiNotePencil } from 'react-icons/pi';
@@ -14,8 +15,7 @@ const TabNavigation: React.FC<{
   const _ = useTranslation();
   const { appService } = useEnv();
 
-  const forceMobileLayout = false;
-  const isMobile = forceMobileLayout || window.innerWidth < 640 || window.innerHeight < 640;
+  const isMobile = useNarrowViewport();
   const tabs = ['toc', 'annotations', 'bookmarks'];
 
   const getTabLabel = (tab: string) => {

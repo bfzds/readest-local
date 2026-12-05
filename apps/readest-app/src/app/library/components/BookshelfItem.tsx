@@ -23,7 +23,6 @@ import GroupItem from './GroupItem';
 import BookContextMenuPopup, { type BookContextMenuItem } from './BookContextMenuPopup';
 import ModalPortal from '@/components/ModalPortal';
 import Alert from '@/components/Alert';
-import { useOpenBook } from '../hooks/useOpenBook';
 import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 import { MdDelete } from 'react-icons/md';
 
@@ -94,6 +93,7 @@ interface BookshelfItemProps {
   coverFit: LibraryCoverFitType;
   isSelectMode: boolean;
   itemSelected: boolean;
+  openBook: (book: Book) => Promise<void>;
   /** 导入自动归组后"前往查看"时短暂高亮（仅书本条目）。 */
   isHighlighted?: boolean;
   /** 该分组内的新书数（分组条目专用），>0 时渲染角标。 */
@@ -119,6 +119,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
   coverFit,
   isSelectMode,
   itemSelected,
+  openBook,
   isHighlighted = false,
   newBookCount = 0,
   toggleSelection,
@@ -135,7 +136,6 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
   const _ = useTranslation();
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
-  const { openBook } = useOpenBook();
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [showRenameDialog, setShowRenameDialog] = useState(false);
 
@@ -376,7 +376,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     >
       <div
         className={clsx(
-          'visible-focus-inset-2 group',
+          'visible-focus-inset-2 group active:opacity-65',
           mode === 'grid' &&
             'sm:hover:bg-base-300/50 flex h-full flex-col px-0 py-2 sm:rounded-md sm:px-4 sm:py-4',
           mode === 'list' && 'border-base-300 flex flex-col border-b py-2',
@@ -390,6 +390,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
         }}
         onKeyDown={handleKeyDown}
         {...itemDataAttrs}
+        data-selection-id={'format' in item ? item.hash : item.id}
         {...handlers}
         onClickCapture={(event) => {
           // BookItem consumes bubbling clicks. Route the native tap here before

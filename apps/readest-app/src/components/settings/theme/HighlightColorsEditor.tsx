@@ -103,7 +103,7 @@ const EditableLabel: React.FC<{
         type='button'
         onClick={() => setEditing(true)}
         className={clsx(
-          'hover:text-base-content max-w-full truncate text-xs hover:underline',
+          'touch-control hover:text-base-content max-w-full truncate text-xs hover:underline',
           value ? 'text-base-content/75' : 'text-base-content/40',
         )}
         title={value || placeholder}
@@ -128,6 +128,7 @@ const HighlightColorsEditor: React.FC<HighlightColorsEditorProps> = ({
 }) => {
   const _ = useTranslation();
   const [newColor, setNewColor] = useState('#808080');
+  const [editing, setEditing] = useState(false);
 
   // Localized fallback names for the built-in highlight colors. Shown as
   // greyed-out placeholders below each swatch; once the user enters their
@@ -173,6 +174,7 @@ const HighlightColorsEditor: React.FC<HighlightColorsEditorProps> = ({
 
   const handleDeleteUserColor = (hex: string) => {
     const key = normalizeHex(hex);
+    if (userHighlightColors.length === 1) setEditing(false);
     onUserHighlightColorsChange(userHighlightColors.filter((entry) => entry.hex !== key));
   };
 
@@ -229,20 +231,32 @@ const HighlightColorsEditor: React.FC<HighlightColorsEditorProps> = ({
           {/* Swatch + picker icon — matches TTS Highlighting's Color row.
               Closing the picker fires onCommit, which auto-pins the color
               to the user's palette. */}
-          <ColorInput
-            label={_('Add custom color')}
-            value={newColor}
-            showPickerIcon
-            pickerPosition='right'
-            onChange={setNewColor}
-            onCommit={handleAddUserColor}
-          />
+          <div className='flex items-center gap-2'>
+            {userHighlightColors.length > 0 && (
+              <button
+                type='button'
+                aria-pressed={editing}
+                className='btn btn-ghost min-h-11'
+                onClick={() => setEditing(!editing)}
+              >
+                {editing ? _('Done') : _('Edit')}
+              </button>
+            )}
+            <ColorInput
+              label={_('Add custom color')}
+              value={newColor}
+              showPickerIcon
+              pickerPosition='right'
+              onChange={setNewColor}
+              onCommit={handleAddUserColor}
+            />
+          </div>
         </div>
 
         {userHighlightColors.length > 0 && (
           <div className='grid grid-cols-3 gap-3 sm:grid-cols-5'>
             {userHighlightColors.map(({ hex, label }, index) => (
-              <div key={index} className='group relative flex flex-col items-center gap-1.5'>
+              <div key={index} className='flex flex-col items-center gap-1.5'>
                 <ColorInput
                   label={_('Edit color')}
                   value={hex}
@@ -254,14 +268,17 @@ const HighlightColorsEditor: React.FC<HighlightColorsEditorProps> = ({
                   placeholder={_('Add label')}
                   onCommit={(next) => handleUserLabelChange(hex, next)}
                 />
-                <button
-                  onClick={() => handleDeleteUserColor(hex)}
-                  aria-label={_('Delete')}
-                  className='absolute -end-1 -top-1 rounded-full bg-red-500 p-0.5 text-white opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-100 focus-visible:opacity-100'
-                  title={_('Delete')}
-                >
-                  <MdClose size={12} />
-                </button>
+                {editing && (
+                  <button
+                    type='button'
+                    onClick={() => handleDeleteUserColor(hex)}
+                    aria-label={`${_('Delete')} ${label || hex}`}
+                    className='btn btn-ghost btn-square size-11 text-error eink-bordered'
+                    title={_('Delete')}
+                  >
+                    <MdClose size={20} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

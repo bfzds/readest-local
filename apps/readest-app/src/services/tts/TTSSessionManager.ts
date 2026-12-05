@@ -1,7 +1,7 @@
 // Single-slot, hash-keyed registry for the live TTS session.
 //
 // A fresh TTSController (and bookKey) is created every time a book opens —
-// bookKey is `${hash}-${uniqueId()}` — so sessions key by book HASH and treat
+// sessions key by the book hash and treat
 // bookKey as ephemeral. The manager owns everything that must outlive the
 // reader's React hooks: the media bridge binding, the silent keep-alive, the
 // sleep timer, headless progress persistence, reading-statistics capture, and
@@ -9,6 +9,7 @@
 // (multi-window desktop keeps its current per-window behavior).
 
 import env from '@/services/environment';
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { TtsStatsRecorder } from '@/services/statistics/ttsStatsRecorder';
 import { stubTranslation as _ } from '@/utils/misc';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -41,7 +42,7 @@ export type TTSSessionStopReason =
   | 'deleted'
   | 'quit';
 
-export const getBookHashFromKey = (bookKey: string): string => bookKey.split('-')[0]!;
+export { getBookHashFromKey };
 
 // Headless position writes hit the disk at most this often; stopActive
 // flushes the final position regardless.

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_BOOK_LAYOUT } from '@/services/constants';
 import { getDefaultViewSettings, loadSettings, saveSettings } from '@/services/settingsService';
-import { getMaxInlineSize } from '@/utils/config';
+import { applyReadingLayout, getMaxInlineSize } from '@/utils/config';
+import { getDockedPanels } from '@/app/reader/utils/panelLayout';
 import type { FileSystem } from '@/types/system';
 
 const ctx = { fs: {} as FileSystem, isEink: false, isAppDataSandbox: false };
@@ -20,6 +21,37 @@ afterEach(() => {
 });
 
 describe('view settings defaults', () => {
+  it('resolves each view in the same window and keeps manual and vertical sizing independent', () => {
+    setDisplay(1219, 813);
+    const settings = { ...getDefaultViewSettings(ctx), maxColumnCount: 3 };
+    const wide = { width: 1219, height: 813 };
+    const narrow = { width: 590, height: 813 };
+    expect(getMaxInlineSize(settings, wide)).toBe(900);
+    expect(getMaxInlineSize(settings, narrow)).toBe(590);
+    expect(
+      getMaxInlineSize({ ...settings, maxInlineSizeManual: true, maxInlineSize: 850 }, narrow),
+    ).toBe(850);
+    expect(getMaxInlineSize({ ...settings, vertical: true, maxInlineSize: 800 }, narrow)).toBe(813);
+    const renderer = document.createElement('div');
+    const paged = { ...settings, scrolled: false };
+    applyReadingLayout(renderer, paged, wide);
+    expect(renderer.getAttribute('max-column-count')).toBe('2');
+    applyReadingLayout(renderer, paged, narrow);
+    expect(renderer.getAttribute('max-column-count')).toBe('1');
+    const set = vi.spyOn(renderer, 'setAttribute');
+    applyReadingLayout(renderer, paged, narrow);
+    expect(set).not.toHaveBeenCalled();
+    applyReadingLayout(renderer, { ...paged, maxColumnCount: 1 }, wide);
+    expect(renderer.getAttribute('max-column-count')).toBe('1');
+  });
+
+  it('docks visible pinned panels only while they leave enough space for reading', () => {
+    expect(getDockedPanels(1100, '25%', '25%')).toEqual({ sidebar: true, notebook: true });
+    expect(getDockedPanels(1100, '40%', '25%')).toEqual({ sidebar: true, notebook: false });
+    expect(getDockedPanels(1100, null, '25%')).toEqual({ sidebar: false, notebook: true });
+    expect(getDockedPanels(700, '45%', null)).toEqual({ sidebar: false, notebook: false });
+    expect(getDockedPanels(1100, '25%', '25%')).toEqual({ sidebar: true, notebook: true });
+  });
   it('defaults scrolledDirection to vertical (readest#4995)', () => {
     expect(DEFAULT_BOOK_LAYOUT.scrolledDirection).toBe('vertical');
   });
@@ -84,6 +116,6 @@ describe('view settings defaults', () => {
     );
     expect(getMaxInlineSize({ ...settings, scrolled: false })).toBe(765);
     vi.stubGlobal('innerWidth', 680);
-    expect(getMaxInlineSize(settings)).toBe(765);
+    expect(getMaxInlineSize(settings)).toBe(680);
   });
 });

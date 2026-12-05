@@ -294,6 +294,10 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Log.e("MediaPlaybackService", "Keep-alive track failed", error)
+                deactivateSession()
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updatePlaybackState()
             }
@@ -447,7 +451,6 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     // Guards against rewriting the cache file on every (per-sentence) metadata
     // build: the URI is only re-published when the cover bitmap itself changes.
     private var artworkUriSource: Bitmap? = null
-    private var artworkUriVersion = 0
     private var artworkUriFile: File? = null
 
     // Packages that have opened the browse tree (Android Auto's projection, the
@@ -474,11 +477,19 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
         val art = currentArtwork ?: return
         if (art !== artworkUriSource || currentArtworkUri == null) {
             try {
-                val file = File(cacheDir, "tts_cover_${artworkUriVersion++}.png")
-                FileOutputStream(file).use { out -> art.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                val directory = File(cacheDir, "tts-artwork")
+                if (!directory.isDirectory) directory.mkdirs()
+                val file = File.createTempFile("cover-", ".png", directory)
+                val uri = try {
+                    FileOutputStream(file).use { out -> check(art.compress(Bitmap.CompressFormat.PNG, 100, out)) }
+                    FileProvider.getUriForFile(this, "$packageName.mediaartwork", file)
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
+                }
                 artworkUriFile?.delete()
                 artworkUriFile = file
-                currentArtworkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                currentArtworkUri = uri
                 artworkUriSource = art
             } catch (e: Exception) {
                 Log.w("MediaPlaybackService", "Failed to publish artwork uri", e)
@@ -697,6 +708,8 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
             unregisterReceiver(becomingNoisyReceiver)
         }
         abandonFocus()
+        artworkUriFile?.delete()
+        currentArtworkUri = null
         player.release()
         mediaSession?.release()
     }

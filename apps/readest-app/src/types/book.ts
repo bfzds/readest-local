@@ -184,6 +184,21 @@ export interface BookVersionConflictInfo {
 /** 确认框里用户对单条冲突的选择。 */
 export type BookVersionConflictChoice = 'replace' | 'keep' | 'discard';
 
+export interface LanBookSource {
+  deviceId: string;
+  deviceName: string;
+  bookId: string;
+  syncedAt: number;
+  online?: boolean;
+  localBookHash?: string;
+}
+
+export interface ReadingPositionMeta {
+  readingPositionUpdatedAt?: number;
+  readingPositionDeviceId?: string;
+  readingPositionTieBreaker?: string;
+}
+
 export interface Book {
   // if Book is a remote book we just lazy load the book content via url
   url?: string;
@@ -242,6 +257,11 @@ export interface Book {
   progress?: [number, number]; // Add progress field: [current, total], 1-based page number
   readingStatus?: ReadingStatus;
   readingStatusUpdatedAt?: number; // ms; bumped only when readingStatus changes
+  // Wall-clock time of the last actual navigation (page/scroll/jump), not a
+  // generic row update. Paired-device progress arbitration uses this field.
+  readingPositionUpdatedAt?: number;
+  readingPositionDeviceId?: string;
+  readingPositionTieBreaker?: string;
   // Manual sort position on the shelf (undefined until the user drags the
   // book to reorder it; the Manual sort dimension groups unset books last).
   shelfIndex?: number;
@@ -262,6 +282,9 @@ export interface Book {
   importRejectedAt?: number;
 
   metadata?: BookMetadata;
+  // Runtime-only projection of a book cached from a paired device. It must
+  // never be written to this device's library.json.
+  lanSource?: LanBookSource;
   // Field-level LWW timestamp for the metadata group (title, author, tags,
   // metadata), so a page-turn that wins whole-row LWW on updatedAt cannot
   // clobber a metadata edit (mirrors readingStatusUpdatedAt / coverUpdatedAt).
@@ -715,6 +738,10 @@ export interface BookConfig {
   metaHash?: string;
   progress?: [number, number]; // [current pagenum, total pagenum], 1-based page number
   location?: string; // CFI of the current location
+  // Position-only LWW metadata. Settings/notes edits leave these untouched.
+  readingPositionUpdatedAt?: number;
+  readingPositionDeviceId?: string;
+  readingPositionTieBreaker?: string;
   xpointer?: string; // XPointer of the current location (for Koreader interoperability)
   booknotes?: BookNote[];
   rsvpPosition?: { cfi: string; wordText: string };

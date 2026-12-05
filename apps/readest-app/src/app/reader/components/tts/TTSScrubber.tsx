@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { ChangeEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { formatPlaybackTime } from '@/utils/time';
 import { eventDispatcher } from '@/utils/event';
@@ -30,6 +30,13 @@ const TTSScrubber = ({
   const [dragValue, setDragValue] = useState<number | null>(null);
   const dragValueRef = useRef<number | null>(null);
   const keyboardCommitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      dragValueRef.current = null;
+      if (keyboardCommitRef.current) clearTimeout(keyboardCommitRef.current);
+    },
+    [bookKey],
+  );
 
   // Live location preview while the thumb moves, throttled so a fast drag
   // doesn't relocate the reader on every pixel. The trailing emit can land
@@ -73,6 +80,13 @@ const TTSScrubber = ({
     if (dragValueRef.current !== null) commitSeek(dragValueRef.current);
   };
 
+  const cancelDrag = () => {
+    if (keyboardCommitRef.current) clearTimeout(keyboardCommitRef.current);
+    dragValueRef.current = null;
+    setDragValue(null);
+    playback.setRefreshPaused(false);
+  };
+
   const handleKeyUp = () => {
     // Holding an arrow key must not fire a network seek per press.
     if (keyboardCommitRef.current) clearTimeout(keyboardCommitRef.current);
@@ -104,6 +118,8 @@ const TTSScrubber = ({
         disabled={!ready || stale}
         onChange={handleChange}
         onPointerUp={handlePointerCommit}
+        onPointerCancel={cancelDrag}
+        onTouchCancel={cancelDrag}
         onTouchEnd={handlePointerCommit}
         onKeyUp={handleKeyUp}
         style={{

@@ -3,6 +3,16 @@ import { Book, BookGroupType, ReadingStatus } from '@/types/book';
 import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
 import { BOOK_UNGROUPED_NAME } from '@/services/constants';
 import { md5Fingerprint } from '@/utils/md5';
+import {
+  clearActiveLanDevice,
+  getActiveLanDevice,
+  lanDeviceGroups,
+  loadLanDeviceLibraries,
+  patchLanDeviceBook,
+  projectLanBooks,
+  removeLanDeviceLibrary,
+  type LanDeviceLibrary,
+} from '@/services/lan/deviceStore';
 
 // groupName → fingerprint 缓存：refreshGroups 每次重建都对相同组名重算 MD5，
 // 大书库会放大 O(N·depth) 开销。MD5 对同输入恒等，缓存安全；LRU 上限兜底。
@@ -25,6 +35,9 @@ const groupFingerprint = (name: string): string => {
 
 interface LibraryState {
   library: Book[]; // might contain deleted books
+  localLibrary: Book[];
+  lanDeviceLibraries: LanDeviceLibrary[];
+  lanGroupNames: string[];
   libraryLoaded: boolean;
   isSyncing: boolean;
   syncProgress: number;
@@ -43,6 +56,10 @@ interface LibraryState {
   toggleSelectedBook: (id: string) => void;
   getVisibleLibrary: () => Book[];
   getBookByHash: (hash: string) => Book | undefined;
+  getLocalBookByHash: (hash: string) => Book | undefined;
+  getLocalVisibleLibrary: () => Book[];
+  refreshLanLibrary: () => void;
+  removeLanDevice: (deviceId: string) => void;
   setCheckOpenWithBooks: (check: boolean) => void;
   setCheckLastOpenBooks: (check: boolean) => void;
   setLibrary: (books: Book[]) => void;
@@ -54,6 +71,7 @@ interface LibraryState {
     hash: string,
     progress: [number, number],
     readingStatus: ReadingStatus | undefined,
+    readingPositionUpdatedAt?: number,
   ) => void;
   updateBook: (envConfig: EnvConfigType, book: Book) => Promise<void>;
   updateBooks: (
@@ -88,6 +106,9 @@ function buildHashIndex(books: Book[]): Map<string, number> {
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   library: [],
+  localLibrary: [],
+  lanDeviceLibraries: [],
+  lanGroupNames: [],
   libraryLoaded: false,
   isSyncing: false,
   syncProgress: 0,
@@ -108,6 +129,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const idx = hashIndex.get(hash);
     return idx !== undefined ? library[idx] : undefined;
   },
+  getLocalBookByHash: (hash: string) => get().localLibrary.find((book) => book.hash === hash),
+  getLocalVisibleLibrary: () => get().localLibrary.filter((book) => !book.deletedAt),
 
   setCurrentBookshelf: (bookshelf: Book[]) => {
     set({ currentBookshelf: bookshelf });
@@ -116,21 +139,47 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setCheckOpenWithBooks: (check) => set({ checkOpenWithBooks: check }),
   setCheckLastOpenBooks: (check) => set({ checkLastOpenBooks: check }),
   setLibrary: (books) => {
+    const localLibrary = books.filter((book) => !book.lanSource);
+    const lanDeviceLibraries = loadLanDeviceLibraries();
+    const library = [...localLibrary, ...projectLanBooks(localLibrary, lanDeviceLibraries)];
     set({
-      library: books,
+      library,
+      localLibrary,
+      lanDeviceLibraries,
+      lanGroupNames: lanDeviceGroups(lanDeviceLibraries),
       libraryLoaded: true,
-      hashIndex: buildHashIndex(books),
-      visibleLibrary: books.filter((b) => !b.deletedAt),
+      hashIndex: buildHashIndex(library),
+      visibleLibrary: library.filter((b) => !b.deletedAt),
     });
     get().refreshGroups();
+  },
+
+  refreshLanLibrary: () => {
+    const { localLibrary } = get();
+    const lanDeviceLibraries = loadLanDeviceLibraries();
+    const library = [...localLibrary, ...projectLanBooks(localLibrary, lanDeviceLibraries)];
+    set({
+      library,
+      lanDeviceLibraries,
+      lanGroupNames: lanDeviceGroups(lanDeviceLibraries),
+      hashIndex: buildHashIndex(library),
+      visibleLibrary: library.filter((book) => !book.deletedAt),
+    });
+    get().refreshGroups();
+  },
+
+  removeLanDevice: (deviceId) => {
+    clearActiveLanDevice(deviceId);
+    removeLanDeviceLibrary(deviceId);
+    get().refreshLanLibrary();
   },
 
   // Immutable lightweight progress update — skips refreshGroups (which is the
   // expensive O(n) MD5 path) but still creates new array references for
   // `library` and `visibleLibrary` so Zustand subscribers re-render correctly
   // and the visibleLibrary cache stays in sync.
-  updateBookProgress: (hash, progress, readingStatus) => {
-    const { library, hashIndex } = get();
+  updateBookProgress: (hash, progress, readingStatus, readingPositionUpdatedAt) => {
+    const { library, hashIndex, localLibrary } = get();
     const idx = hashIndex.get(hash);
     if (idx === undefined) return;
     const book = library[idx]!;
@@ -141,11 +190,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       readingStatus,
       readingStatusUpdatedAt: statusChanged ? Date.now() : book.readingStatusUpdatedAt,
       updatedAt: Date.now(),
+      readingPositionUpdatedAt: readingPositionUpdatedAt ?? book.readingPositionUpdatedAt,
     };
     const newLibrary = library.slice();
     newLibrary[idx] = updatedBook;
+    const nextLocalLibrary = localLibrary.some((row) => row.hash === hash)
+      ? localLibrary.map((row) => (row.hash === hash ? updatedBook : row))
+      : localLibrary;
     set({
       library: newLibrary,
+      localLibrary: nextLocalLibrary,
       visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
     });
   },
@@ -156,18 +210,52 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   updateBook: async (envConfig: EnvConfigType, book: Book) => {
     const appService = await envConfig.getAppService();
-    const { library, hashIndex } = get();
-    const idx = hashIndex.get(book.hash);
-    const original = idx !== undefined ? library[idx] : undefined;
-    // Build the new library immutably — never mutate the previous-state array.
-    const newLibrary =
-      idx !== undefined
-        ? [...library.slice(0, idx), book, ...library.slice(idx + 1)]
-        : library.slice();
+    const { library, localLibrary } = get();
+    const original = library.find((row) => row.hash === book.hash);
+    if (book.lanSource) {
+      const active = getActiveLanDevice(book.lanSource.deviceId);
+      const titleChanged = !!original && original.title !== book.title;
+      const groupChanged = !!original && (original.groupName ?? '') !== (book.groupName ?? '');
+      if (!active && (titleChanged || groupChanged)) throw new Error('Device is offline');
+      if (active && titleChanged) {
+        await active.link.request('rename', {
+          id: book.lanSource.bookId,
+          previous: original.title,
+          title: book.title,
+        });
+      }
+      if (active && groupChanged) {
+        const groupId = book.groupId || (book.groupName ? md5Fingerprint(book.groupName) : '');
+        await active.link.request('move', {
+          id: book.lanSource.bookId,
+          previous: original.groupName || '',
+          groupId,
+        });
+      }
+      patchLanDeviceBook(book.lanSource.deviceId, book.lanSource.bookId, {
+        title: book.title,
+        group: book.groupName,
+        groupId: book.groupId,
+        shelfIndex: book.shelfIndex,
+        updatedAt: book.updatedAt,
+      });
+      get().refreshLanLibrary();
+      return;
+    }
+    // Local rows are authoritative. Remote rows are projections rebuilt from
+    // their per-device snapshots after every local mutation.
+    const newLocalLibrary = localLibrary.some((row) => row.hash === book.hash)
+      ? localLibrary.map((row) => (row.hash === book.hash ? book : row))
+      : [...localLibrary, book];
+    const newLibrary = library.some((row) => row.hash === book.hash)
+      ? library.map((row) => (row.hash === book.hash ? book : row))
+      : [...library, book];
     set({
+      localLibrary: newLocalLibrary,
       library: newLibrary,
       hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      visibleLibrary: newLibrary.filter((row) => !row.deletedAt),
+      libraryLoaded: true,
     });
     // 仅当分组归属变化（改名/改组/删除）时重建组映射；普通阅读进度更新不
     // 触发 O(n) MD5 的 refreshGroups（B-3）。
@@ -179,7 +267,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (groupChanged) {
       get().refreshGroups();
     }
-    await appService.saveLibraryBooks(newLibrary);
+    await appService.saveLibraryBooks(newLocalLibrary);
   },
   updateBooks: async (
     envConfig: EnvConfigType,
@@ -188,34 +276,32 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   ) => {
     if (!books?.length) return;
 
-    // Hardening: if a caller (e.g. /send, the inbox drainer) hits us before
-    // `setLibrary` has populated the store, merging against the empty
-    // in-memory array would persist `books` as the *entire* library and
-    // clobber whatever is on disk. Load the real library first.
-    let { library } = get();
+    const lanBooks = books.filter((book) => book.lanSource);
+    if (lanBooks.length > 0) {
+      for (const book of lanBooks) await get().updateBook(envConfig, book);
+      books = books.filter((book) => !book.lanSource);
+      if (!books.length) return;
+    }
+
+    // Hardening: load the real local library before a delta merge when the
+    // store has not been initialized yet. Never merge against remote rows.
+    let { localLibrary } = get();
     const { libraryLoaded, refreshGroups } = get();
     if (!libraryLoaded) {
       const appService = await envConfig.getAppService();
-      library = await appService.loadLibraryBooks();
-      set({
-        library,
-        libraryLoaded: true,
-        hashIndex: buildHashIndex(library),
-        visibleLibrary: library.filter((b) => !b.deletedAt),
-      });
+      localLibrary = (await appService.loadLibraryBooks()).filter((book) => !book.lanSource);
     }
 
-    const newLibrary = Array.from(new Map([...library, ...books].map((b) => [b.hash, b])).values());
-    set({
-      library: newLibrary,
-      hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
-    });
+    const newLocalLibrary = Array.from(
+      new Map([...localLibrary, ...books].map((b) => [b.hash, b])).values(),
+    );
+    set({ localLibrary: newLocalLibrary, libraryLoaded: true });
+    get().refreshLanLibrary();
     refreshGroups();
 
     if (!options?.skipSave) {
       const appService = await envConfig.getAppService();
-      await appService.saveLibraryBooks(newLibrary);
+      await appService.saveLibraryBooks(newLocalLibrary);
     }
   },
 
@@ -240,7 +326,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   refreshGroups: () => {
-    const { library } = get();
+    const { library, lanGroupNames } = get();
     const groups: Record<string, string> = {};
 
     library.forEach((book) => {
@@ -258,6 +344,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     // Keep explicitly-created (possibly still-empty) groups alive no matter
     // how often the map is rebuilt from books.
     for (const name of get().persistentGroupNames ?? []) {
+      let prefix = '';
+      for (const segment of name.split('/')) {
+        prefix = prefix ? `${prefix}/${segment}` : segment;
+        groups[groupFingerprint(prefix)] = prefix;
+      }
+    }
+
+    for (const name of lanGroupNames) {
       let prefix = '';
       for (const segment of name.split('/')) {
         prefix = prefix ? `${prefix}/${segment}` : segment;

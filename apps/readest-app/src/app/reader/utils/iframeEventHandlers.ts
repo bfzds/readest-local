@@ -10,9 +10,19 @@ import {
   type TurnGestureIntent,
 } from './turnGestureArena';
 
-let lastClickTime = 0;
-let longHoldTimeout: ReturnType<typeof setTimeout> | null = null;
-let isMouseDown = false;
+const pointerStates = new WeakMap<
+  Document,
+  { lastClickTime: number; holdUntil: number; down: boolean }
+>();
+const getPointerState = (event: MouseEvent) => {
+  const doc = (event.target as Node | null)?.ownerDocument ?? event.view?.document ?? document;
+  let state = pointerStates.get(doc);
+  if (!state) {
+    state = { lastClickTime: 0, holdUntil: 0, down: false };
+    pointerStates.set(doc, state);
+  }
+  return state;
+};
 interface NativeTurnHost extends HTMLElement {
   scrollLocked?: boolean;
 }
@@ -207,8 +217,10 @@ export const handleContextMenu = (_bookKey: string, event: MouseEvent) => {
 // The event's position in main-window viewport coordinates: iframe client
 // coordinates offset by the frame's on-screen rect. The rect already includes
 // any zoom transform on the frame's ancestors, so client sizes are rescaled.
-const getWindowPoint = (event: MouseEvent) => {
-  const win = event.view;
+export const getWindowPoint = (
+  event: Pick<MouseEvent, 'clientX' | 'clientY'>,
+  win: Window | null,
+) => {
   const frame = win?.frameElement;
   if (!win || !frame) return { windowX: event.clientX, windowY: event.clientY };
   const rect = frame.getBoundingClientRect();
@@ -304,10 +316,9 @@ export const handleKeyup = (bookKey: string, event: KeyboardEvent) => {
 };
 
 export const handleMousedown = (bookKey: string, event: MouseEvent) => {
-  isMouseDown = true;
-  longHoldTimeout = setTimeout(() => {
-    longHoldTimeout = null;
-  }, LONG_HOLD_THRESHOLD);
+  const pointer = getPointerState(event);
+  pointer.down = true;
+  pointer.holdUntil = Date.now() + LONG_HOLD_THRESHOLD;
 
   if (event.button === 1 && autoscrollArmedBooks.has(bookKey)) {
     event.preventDefault();
@@ -325,7 +336,7 @@ export const handleMousedown = (bookKey: string, event: MouseEvent) => {
       offsetX: event.offsetX,
       offsetY: event.offsetY,
       // Anchor point for the autoscroll indicator, which renders in the parent.
-      ...(event.button === 1 ? getWindowPoint(event) : null),
+      ...(event.button === 1 ? getWindowPoint(event, event.view) : null),
       ...getKeyStatus(event),
     },
     '*',
@@ -354,7 +365,7 @@ export const handleMousemove = (bookKey: string, event: MouseEvent) => {
 };
 
 export const handleMouseup = (bookKey: string, event: MouseEvent) => {
-  isMouseDown = false;
+  getPointerState(event).down = false;
   // Side-buttons (3/4) are app-level navigation, driven ONCE via the mousedown
   // forward (handleMouseDown → iframe-side-button). Don't also forward their
   // mouseup, or usePagination would run a second, competing action.
@@ -464,8 +475,12 @@ export const handleClick = (
   const now = Date.now();
   if (consumeSuppressedDomClick(bookKey, event, now)) return;
 
-  if (!doubleClickDisabled.current && now - lastClickTime < DOUBLE_CLICK_INTERVAL_THRESHOLD_MS) {
-    lastClickTime = now;
+  const pointer = getPointerState(event);
+  if (
+    !doubleClickDisabled.current &&
+    now - pointer.lastClickTime < DOUBLE_CLICK_INTERVAL_THRESHOLD_MS
+  ) {
+    pointer.lastClickTime = now;
     window.postMessage(
       {
         type: 'iframe-double-click',
@@ -483,7 +498,7 @@ export const handleClick = (
     return;
   }
 
-  lastClickTime = now;
+  pointer.lastClickTime = now;
 
   const postSingleClick = () => {
     // Native captured-turn recognition is delivered through postMessage and
@@ -492,7 +507,7 @@ export const handleClick = (
     const lateLayeredClaim = layeredTurnTouchClaims.get(bookKey);
     if (lateLayeredClaim?.claimed && lateLayeredClaim.ended) {
       clearLayeredTurnTouchClaim(bookKey);
-      if (lastClickTime === now) lastClickTime = 0;
+      if (pointer.lastClickTime === now) pointer.lastClickTime = 0;
       return;
     }
     const element = event.target as HTMLElement | null;
@@ -534,12 +549,12 @@ export const handleClick = (
     // if the mouse button is still held, a drag is in progress (e.g. a
     // double-click-and-drag selection); sending a single click here would turn
     // the page mid-selection (#4524).
-    if (isMouseDown) {
+    if (pointer.down) {
       return;
     }
 
     // if long hold is detected, we don't want to send single click event
-    if (!longHoldTimeout) {
+    if (Date.now() >= pointer.holdUntil) {
       return;
     }
 
@@ -570,7 +585,7 @@ export const handleClick = (
   };
   if (!doubleClickDisabled.current) {
     setTimeout(() => {
-      if (Date.now() - lastClickTime >= DOUBLE_CLICK_INTERVAL_THRESHOLD_MS) {
+      if (Date.now() - pointer.lastClickTime >= DOUBLE_CLICK_INTERVAL_THRESHOLD_MS) {
         postSingleClick();
       }
     }, DOUBLE_CLICK_INTERVAL_THRESHOLD_MS);

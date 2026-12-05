@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { FooterBarChildProps } from './types';
 import { NavigationPanel } from './NavigationPanel';
@@ -16,7 +17,8 @@ const MobileFooterBar: React.FC<FooterBarChildProps> = ({
   forceMobileLayout,
   onSetActionTab,
 }) => {
-  const isMobile = forceMobileLayout || window.innerWidth < 640 || window.innerHeight < 640;
+  const narrowViewport = useNarrowViewport();
+  const isMobile = forceMobileLayout || narrowViewport;
   const sliderHeight = useResponsiveSize(28);
   const marginIconSize = useResponsiveSize(20);
   const bottomOffset = isMobile ? `${gridInsets.bottom * 0.33 + 64}px` : '64px';

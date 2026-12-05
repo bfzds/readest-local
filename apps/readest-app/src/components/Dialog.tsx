@@ -5,10 +5,11 @@ import 'overlayscrollbars/overlayscrollbars.css';
 import { MdArrowBackIosNew, MdArrowForwardIos, MdClose } from 'react-icons/md';
 import { useEnv } from '@/context/EnvContext';
 import { useDrag } from '@/hooks/useDrag';
-import { useAndroidBack } from '@/hooks/useAndroidBack';
+import { useKeyDownActions } from '@/hooks/useKeyDownActions';
 import { useThemeStore } from '@/store/themeStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { getDirFromUILanguage } from '@/utils/rtl';
 import { Overlay } from './Overlay';
 
@@ -61,19 +62,12 @@ const Dialog: React.FC<DialogProps> = ({
   const [isRtl] = useState(() => getDirFromUILanguage() === 'rtl');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previousActiveElementRef = useRef<HTMLElement | null>(null);
-  // The keydown listener is bound once per open with a closure; route it
-  // through a ref so it always calls the latest onClose (consumers like
-  // BookDetailModal branch on current state inside their close handler).
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useAndroidBack(onClose, isOpen);
+  useKeyDownActions({ onCancel: onClose, enabled: isOpen });
   const iconSize22 = useResponsiveSize(22);
-  const isMobile = window.innerWidth < 640 || window.innerHeight < 640;
+  const isMobile = useNarrowViewport();
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      onCloseRef.current();
-    } else if (event.key === 'Tab' && dialogRef.current) {
+    if (event.key === 'Tab' && dialogRef.current) {
       // 焦点陷阱：Tab/Shift+Tab 在对话框可聚焦元素间循环，不逃逸到背景页。
       const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
@@ -126,6 +120,7 @@ const Dialog: React.FC<DialogProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
+  const restoreDrag = useRef<(() => void) | null>(null);
   const handleDragMove = (data: { clientY: number; deltaY: number }) => {
     if (!dismissible || !isMobile || !dialogRef.current) return;
 
@@ -136,6 +131,15 @@ const Dialog: React.FC<DialogProps> = ({
     const newTop = Math.max(0.0, Math.min(1, heightFraction));
 
     if (modal && overlay) {
+      if (!restoreDrag.current) {
+        const { height, transform, transition } = modal.style;
+        const opacity = overlay.style.opacity;
+        restoreDrag.current = () => {
+          Object.assign(modal.style, { height, transform, transition });
+          overlay.style.opacity = opacity;
+          setIsFullHeightInMobile(isFullHeightInMobile);
+        };
+      }
       modal.style.height = '100%';
       modal.style.transform = `translateY(${newTop * 100}%)`;
       overlay.style.opacity = `${1 - heightFraction}`;
@@ -146,6 +150,7 @@ const Dialog: React.FC<DialogProps> = ({
   };
 
   const handleDragEnd = (data: { velocity: number; clientY: number }) => {
+    restoreDrag.current = null;
     if (!dismissible || !isMobile || !dialogRef.current) return;
     const modal = dialogRef.current.querySelector('.modal-box') as HTMLElement;
     const overlay = dialogRef.current.querySelector('.overlay') as HTMLElement;
@@ -192,7 +197,16 @@ const Dialog: React.FC<DialogProps> = ({
 
   const handleDragKeyDown = () => {};
 
-  const { handleDragStart } = useDrag(handleDragMove, handleDragKeyDown, handleDragEnd);
+  const { handleDragStart } = useDrag(
+    handleDragMove,
+    handleDragKeyDown,
+    handleDragEnd,
+    'row-resize',
+    () => {
+      restoreDrag.current?.();
+      restoreDrag.current = null;
+    },
+  );
 
   return (
     <dialog
@@ -221,9 +235,7 @@ const Dialog: React.FC<DialogProps> = ({
         className={clsx(
           'modal-box settings-content absolute z-20 flex flex-col rounded-none rounded-tl-2xl rounded-tr-2xl p-0 sm:rounded-2xl',
           'h-full max-h-full w-full max-w-full',
-          window.innerWidth < window.innerHeight
-            ? 'sm:h-[50%] sm:w-3/4'
-            : 'sm:h-[65%] sm:w-1/2 sm:max-w-[600px]',
+          'sm:portrait:h-[50%] sm:portrait:w-3/4 sm:landscape:h-[65%] sm:landscape:w-1/2 sm:landscape:max-w-[600px]',
           boxClassName,
         )}
         style={{

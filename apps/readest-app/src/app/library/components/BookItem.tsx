@@ -1,6 +1,12 @@
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
-import { MdCheckCircle, MdCheckCircleOutline, MdDelete, MdDeleteOutline } from 'react-icons/md';
+import {
+  MdCheckCircle,
+  MdCheckCircleOutline,
+  MdDelete,
+  MdDeleteOutline,
+  MdDevices,
+} from 'react-icons/md';
 import { LiaHeadphonesSolid, LiaInfoCircleSolid } from 'react-icons/lia';
 
 import { Book } from '@/types/book';
@@ -24,6 +30,7 @@ interface BookItemProps {
   showBookDetailsModal: (book: Book) => void;
   handleBookPurge: (book: Book, syncBooks?: boolean) => Promise<boolean>;
   showTimeRemaining: boolean;
+  onOpen?: () => void;
 }
 
 const BookItem: React.FC<BookItemProps> = ({
@@ -36,6 +43,7 @@ const BookItem: React.FC<BookItemProps> = ({
   showBookDetailsModal,
   handleBookPurge,
   showTimeRemaining,
+  onOpen,
 }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -45,6 +53,11 @@ const BookItem: React.FC<BookItemProps> = ({
   // Two-step delete: the first click arms the confirm state (button turns
   // red), the second click purges the book. Leaving the book resets it.
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  useEffect(() => {
+    if (!deleteConfirm) return;
+    const timer = window.setTimeout(() => setDeleteConfirm(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [deleteConfirm]);
 
   const [coverAspect, setCoverAspect] = useState<number | null>(null);
   useEffect(() => {
@@ -73,7 +86,10 @@ const BookItem: React.FC<BookItemProps> = ({
         mode === 'list' ? 'library-list-item' : 'library-grid-item',
         appService?.hasContextMenu ? 'cursor-pointer' : '',
       )}
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!(e.target as HTMLElement).closest('button')) onOpen?.();
+      }}
       onMouseLeave={() => setDeleteConfirm(false)}
     >
       <div
@@ -98,6 +114,15 @@ const BookItem: React.FC<BookItemProps> = ({
           )}
           onAspectRatioChange={setCoverAspect}
         />
+        {book.lanSource && (
+          <div
+            className='absolute left-1 top-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white shadow-sm'
+            title={book.lanSource.deviceName}
+          >
+            <MdDevices className='shrink-0' />
+            <span className='truncate'>{book.lanSource.deviceName}</span>
+          </div>
+        )}
         {bookSelected && (
           <div className='absolute inset-0 bg-black opacity-30 transition-opacity duration-300'></div>
         )}
@@ -126,7 +151,13 @@ const BookItem: React.FC<BookItemProps> = ({
               mode === 'list' && 'text-base max-sm:[overflow-wrap:anywhere] sm:line-clamp-1',
             )}
           >
-            {book.title}
+            {onOpen ? (
+              <button className='w-full truncate text-start' onClick={onOpen}>
+                {book.title}
+              </button>
+            ) : (
+              book.title
+            )}
           </h4>
           {mode === 'list' && (
             <p className='text-neutral-content line-clamp-1 text-sm'>
@@ -158,7 +189,7 @@ const BookItem: React.FC<BookItemProps> = ({
           <div className='flex shrink-0 items-center justify-center gap-x-2'>
             <button
               aria-label={_('Show Book Details')}
-              className='show-detail-button -m-2 p-2 sm:opacity-0 sm:group-hover:opacity-100'
+              className='show-detail-button -m-2 p-2 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:!pointer-events-auto focus-visible:!opacity-100'
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 showBookDetailsModal(book);
@@ -172,10 +203,17 @@ const BookItem: React.FC<BookItemProps> = ({
               aria-label={deleteConfirm ? _('Confirm Delete') : _('Delete Book')}
               title={deleteConfirm ? _('Confirm Delete') : _('Delete Book')}
               className={clsx(
-                'show-delete-button -m-2 p-2 sm:opacity-0 sm:group-hover:opacity-100',
+                'show-delete-button -m-2 p-2 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:!pointer-events-auto focus-visible:!opacity-100',
                 deleteConfirm && 'text-error',
               )}
               onPointerDown={(e) => e.stopPropagation()}
+              onBlur={() => setDeleteConfirm(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && deleteConfirm) {
+                  e.stopPropagation();
+                  setDeleteConfirm(false);
+                }
+              }}
               onClick={() => {
                 if (deleteConfirm) {
                   setDeleteConfirm(false);

@@ -82,8 +82,6 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
 
   if (!insets) return null;
 
-  const isMobile = window.innerWidth <= 640;
-
   return (
     <div
       ref={headerRef}
@@ -98,12 +96,12 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           : '0px',
       }}
     >
-      <div className='flex w-full items-center justify-between space-x-6 sm:space-x-12'>
-        <div className='exclude-title-bar-mousedown relative flex w-full items-center pl-4'>
-          <div className='relative flex h-9 w-full items-center sm:h-7'>
+      <div className='flex w-full items-center justify-between gap-1 sm:gap-12'>
+        <div className='exclude-title-bar-mousedown flex min-w-0 flex-1 items-center ps-4'>
+          <div className='bg-base-300/45 flex h-9 min-w-0 flex-1 items-center rounded-full sm:h-7'>
             {/* The icon doubles as the mode indicator and toggle: magnifier
                 for book search, full-text glyph for content search. */}
-            <div className='absolute inset-y-0 start-0 z-10 flex items-center'>
+            <div className='flex shrink-0 items-center'>
               <button
                 type='button'
                 aria-pressed={searchTarget === 'text'}
@@ -111,8 +109,8 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                 title={searchTarget === 'text' ? _('Full Text Search') : _('Search Books')}
                 className={clsx(
                   'text-base-content/55 hover:text-base-content',
-                  'not-eink:transition-colors ms-1.5 flex h-7 min-h-7 items-center justify-center',
-                  'touch-target w-8 rounded-full bg-transparent duration-150',
+                  'not-eink:transition-colors flex h-7 items-center justify-center',
+                  'touch-control w-8 rounded-full bg-transparent duration-150',
                   'focus-visible:ring-base-content/15 focus-visible:outline-none focus-visible:ring-2',
                 )}
                 onClick={() => onSearchTargetChange(searchTarget === 'text' ? 'books' : 'text')}
@@ -139,18 +137,28 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               onChange={handleSearchChange}
               spellCheck='false'
               className={clsx(
-                'search-input input h-9 w-full rounded-full pe-[30%] ps-10 sm:h-7',
-                'bg-base-300/45 border-0',
+                'search-input input h-9 min-w-0 flex-1 rounded-full px-1 sm:h-7',
+                'border-0 bg-transparent',
                 'font-sans text-sm font-light',
                 'placeholder:text-base-content/50 truncate',
                 'focus:outline-none focus:ring-0',
               )}
             />
+            {searchQuery && (
+              <button
+                type='button'
+                onClick={() => onSearchQueryChange('')}
+                className='touch-control text-base-content/40 hover:text-base-content/60 grid size-6 shrink-0 place-items-center'
+                aria-label={_('Clear Search')}
+              >
+                <IoMdCloseCircle className='h-4 w-4' />
+              </button>
+            )}
             {searchTarget === 'text' && (
               <div
                 className={clsx(
                   'not-eink:bg-base-300/70 not-eink:hover:bg-base-300 not-eink:transition-colors',
-                  'absolute end-0 flex h-full w-9 items-center justify-center rounded-e-full duration-150',
+                  'flex h-full shrink-0 items-center justify-center rounded-e-full duration-150',
                 )}
               >
                 <Dropdown
@@ -158,7 +166,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                   className='dropdown-bottom dropdown-end'
                   menuClassName='no-triangle mt-1'
                   buttonClassName={clsx(
-                    'btn btn-ghost h-full min-h-0 w-9 rounded-none rounded-e-full p-0',
+                    'touch-control btn btn-ghost h-7 w-9 rounded-none rounded-e-full p-0 before:hidden',
                     '!bg-transparent hover:!bg-transparent',
                   )}
                   toggleButton={
@@ -172,32 +180,15 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                 </Dropdown>
               </div>
             )}
-          </div>
-          <div
-            className={clsx(
-              'text-base-content/50 absolute flex items-center space-x-2 sm:space-x-4',
-              searchTarget === 'text' ? 'end-14' : 'right-4',
-            )}
-          >
-            {searchQuery && (
-              <button
-                type='button'
-                onClick={() => onSearchQueryChange('')}
-                className='text-base-content/40 hover:text-base-content/60 pe-1'
-                aria-label={_('Clear Search')}
-              >
-                <IoMdCloseCircle className='h-4 w-4' />
-              </button>
-            )}
             {searchTarget !== 'text' && (
-              <>
-                <span className='bg-base-content/50 mx-2 h-4 w-[0.5px]'></span>
+              <div className='text-base-content/50 flex shrink-0 items-center gap-1 pe-1 sm:gap-2'>
+                <span className='bg-base-content/50 h-4 w-px'></span>
                 <Dropdown
                   label={_('Import Books')}
                   className={clsx(
                     'exclude-title-bar-mousedown dropdown-bottom dropdown-center cursor-pointer',
                   )}
-                  buttonClassName='p-0 h-6 min-h-6 w-6 flex touch-target items-center justify-center !bg-transparent'
+                  buttonClassName='touch-control flex size-6 items-center justify-center !bg-transparent p-0 before:hidden'
                   toggleButton={<PiPlus role='none' className='m-0.5 h-5 w-5' />}
                 >
                   <ImportMenu
@@ -206,21 +197,19 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                     onManageWatchedFolders={onManageWatchedFolders}
                   />
                 </Dropdown>
-                {isMobile ? null : (
-                  <button
-                    onClick={onToggleSelectMode}
-                    aria-label={_('Select Books')}
-                    title={_('Select Books')}
-                    className='h-6'
-                  >
-                    {isSelectMode ? (
-                      <PiSelectionAllFill role='button' className='text-base-content/60 h-6 w-6' />
-                    ) : (
-                      <PiSelectionAll role='button' className='text-base-content/60 h-6 w-6' />
-                    )}
-                  </button>
-                )}
-              </>
+                <button
+                  onClick={onToggleSelectMode}
+                  aria-label={_('Select Books')}
+                  title={_('Select Books')}
+                  className='touch-control grid size-6 place-items-center'
+                >
+                  {isSelectMode ? (
+                    <PiSelectionAllFill aria-hidden className='text-base-content/60 h-6 w-6' />
+                  ) : (
+                    <PiSelectionAll aria-hidden className='text-base-content/60 h-6 w-6' />
+                  )}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -233,7 +222,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           >
             <button
               onClick={isSelectAll ? onDeselectAll : onSelectAll}
-              className='btn btn-ghost text-base-content/85 h-8 min-h-8 w-[72px] p-0 sm:w-[80px]'
+              className='touch-control btn btn-ghost text-base-content/85 h-8 min-h-8 w-[72px] p-0 sm:w-[80px]'
               aria-label={isSelectAll ? _('Deselect') : _('Select All')}
             >
               <span className='font-sans text-base font-normal sm:text-sm whitespace-nowrap truncate'>
@@ -242,11 +231,11 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
             </button>
           </div>
         ) : (
-          <div className='flex h-full items-center gap-x-2 sm:gap-x-4'>
+          <div className='flex h-full items-center gap-1 sm:gap-4'>
             <Dropdown
               label={_('View Menu')}
               className='exclude-title-bar-mousedown dropdown-bottom dropdown-end'
-              buttonClassName='btn btn-ghost h-8 min-h-8 w-8 p-0'
+              buttonClassName='touch-control btn btn-ghost h-8 min-h-8 w-8 p-0 before:hidden'
               toggleButton={<PiDotsThreeCircle role='none' size={iconSize18} />}
             >
               <ViewMenu />
@@ -254,7 +243,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
             <Dropdown
               label={_('Settings Menu')}
               className='exclude-title-bar-mousedown dropdown-bottom dropdown-end'
-              buttonClassName='btn btn-ghost h-8 min-h-8 w-8 p-0'
+              buttonClassName='touch-control btn btn-ghost h-8 min-h-8 w-8 p-0 before:hidden'
               toggleButton={<MdOutlineMenu role='none' size={iconSize18} />}
             >
               <SettingsMenu onPullLibrary={onPullLibrary} />

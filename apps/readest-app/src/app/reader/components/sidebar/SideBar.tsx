@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { usePanelLayout } from '../../hooks/usePanelLayout';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useSettingsStore } from '@/store/settingsStore';
@@ -47,7 +48,7 @@ const SideBar = ({}) => {
   const getBookData = useBookDataStore((s) => s.getBookData);
   const getConfig = useBookDataStore((s) => s.getConfig);
   const { getView, getViewSettings } = useReaderStore();
-  const isMobile = window.innerWidth < 640;
+  const { isMobile, sidebar: docked } = usePanelLayout();
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
   const {
     sideBarWidth,
@@ -59,7 +60,7 @@ const SideBar = ({}) => {
     handleSideBarTogglePin,
   } = useSidebar(
     settings.globalReadSettings.sideBarWidth,
-    isMobile ? false : settings.globalReadSettings.isSideBarPinned,
+    settings.globalReadSettings.isSideBarPinned,
   );
 
   const onSearchEvent = async (event: CustomEvent) => {
@@ -89,7 +90,7 @@ const SideBar = ({}) => {
       setSideBarVisible(false);
       setIsFullHeightInMobile(isMobile);
     },
-    (data) => setIsFullHeightInMobile(data.clientY < 44),
+    (data) => setIsFullHeightInMobile(data.clientY < Math.max(44, safeAreaInsets?.top ?? 0)),
   );
 
   useEffect(() => {
@@ -160,11 +161,11 @@ const SideBar = ({}) => {
   const handleHideSideBar = useCallback(() => {
     if (isSearchBarVisible) {
       handleHideSearchBar();
-    } else if (!isSideBarPinned) {
+    } else if (!docked) {
       setSideBarVisible(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleHideSearchBar, isSearchBarVisible, isSideBarPinned, setSideBarVisible]);
+  }, [handleHideSearchBar, isSearchBarVisible, docked, setSideBarVisible]);
 
   // Ctrl+W / 聚焦时 Ctrl+F 关闭搜索栏由 useBookShortcuts 的捕获阶段拦截
   // dispatch close-search-bar（SearchBar 输入框 onKeyDown 与 closeWindow 仅为
@@ -185,7 +186,7 @@ const SideBar = ({}) => {
   useEscapeHandler(
     'sidebar',
     (): boolean => {
-      if (!isSearchBarVisible && (!isSideBarVisible || isSideBarPinned)) return false;
+      if (!isSearchBarVisible && (!isSideBarVisible || docked)) return false;
       handleHideSideBar();
       return true;
     },
@@ -194,8 +195,22 @@ const SideBar = ({}) => {
 
   useShortcuts({ onShowSearchBar: handleShowSearchBar }, [handleShowSearchBar]);
 
+  useEffect(() => {
+    if (docked || !isSideBarVisible) return;
+    const dismissOnNavigate = ({ detail }: CustomEvent) => {
+      if (detail?.bookKey === sideBarBookKey && (detail.href || detail.cfi)) {
+        setSideBarVisible(false);
+      }
+    };
+    eventDispatcher.on('navigate', dismissOnNavigate);
+    return () => {
+      eventDispatcher.off('navigate', dismissOnNavigate);
+    };
+  }, [docked, isSideBarVisible, setSideBarVisible, sideBarBookKey]);
+
   const handleSearchResultClick = (cfi: string) => {
     getView(sideBarBookKey)?.goTo(cfi);
+    if (!docked) setSideBarVisible(false);
   };
 
   if (!sideBarBookKey) return null;
@@ -228,7 +243,7 @@ const SideBar = ({}) => {
 
   return isSideBarVisible ? (
     <>
-      {isMobile && (
+      {!docked && (
         <Overlay
           className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
           onDismiss={handleClickOverlay}
@@ -237,11 +252,11 @@ const SideBar = ({}) => {
       <div
         ref={sidebarRef}
         className={clsx(
-          'sidebar-container flex min-w-60 select-none flex-col',
+          'sidebar-container start-0 flex min-w-60 shrink-0 select-none flex-col',
           'full-height transition-[padding-top] duration-300',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-left rounded-window-bottom-left',
-          isMobile ? 'z-[45] shadow-2xl' : 'z-20',
+          docked ? 'z-20' : 'z-[45] shadow-2xl',
           !isMobile && viewSettings?.isEink && 'border-base-content border-e',
         )}
         role='navigation'
@@ -250,7 +265,7 @@ const SideBar = ({}) => {
         style={{
           width: isMobile ? '100%' : `${sideBarWidth}`,
           maxWidth: isMobile ? '100%' : `${MAX_SIDEBAR_WIDTH * 100}%`,
-          position: isMobile ? 'fixed' : 'relative',
+          position: isMobile ? 'fixed' : docked ? 'relative' : 'absolute',
           paddingTop: `${getPanelTopInset({
             isMobile,
             isFullHeightInMobile,
@@ -261,7 +276,7 @@ const SideBar = ({}) => {
         }}
       >
         <style jsx>{`
-          @media (max-width: 640px) {
+          @media (width < 640px) {
             .sidebar-container {
               border-top-left-radius: 16px;
               border-top-right-radius: 16px;

@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import clsx from 'clsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FaSearch, FaChevronDown } from 'react-icons/fa';
@@ -57,7 +58,7 @@ const SearchBar: React.FC<SearchBarProps> = ({ isVisible, bookKey, onHideSearchB
   const inputRef = useRef<HTMLInputElement>(null);
   const inputFocusedRef = useRef(false);
 
-  const bookHash = useMemo(() => bookKey.split('-')[0]!, [bookKey]);
+  const bookHash = useMemo(() => getBookHashFromKey(bookKey), [bookKey]);
   const historyStorageKey = useMemo(() => `${SEARCH_HISTORY_KEY}-${bookHash}`, [bookHash]);
 
   const [searchHistory, setSearchHistory] = useState<string[]>(() => {

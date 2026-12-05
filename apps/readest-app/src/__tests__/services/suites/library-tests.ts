@@ -58,6 +58,24 @@ export function libraryTests(getService: () => AppService) {
       expect(parsed[0]!.coverImageUrl).toBeUndefined();
     });
 
+    it('should never persist paired-device projections', async () => {
+      const service = getService();
+      const local = makeBook({ hash: 'local' });
+      const remote = makeBook({
+        hash: 'lan:device:remote',
+        lanSource: {
+          deviceId: crypto.randomUUID(),
+          deviceName: 'Tablet',
+          bookId: 'remote',
+          syncedAt: 1,
+        },
+      });
+      await service.saveLibraryBooks([local, remote]);
+
+      const loaded = await service.loadLibraryBooks();
+      expect(loaded.map((book) => book.hash)).toEqual(['local']);
+    });
+
     it('should create backup file alongside main file', async () => {
       const service = getService();
       await service.saveLibraryBooks([makeBook()]);

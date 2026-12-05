@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-lan-power-access"
+description = "Enables the lan_power_access command without any pre-configured scope."
+commands.allow = ["lan_power_access"]
+
+[[permission]]
+identifier = "deny-lan-power-access"
+description = "Denies the lan_power_access command without any pre-configured scope."
+commands.deny = ["lan_power_access"]

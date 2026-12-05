@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RiDeleteBinLine } from 'react-icons/ri';
 
@@ -26,6 +27,7 @@ import { isSystemDictionaryEnabled } from '@/services/dictionaries/registry';
 import { invokeSystemDictionary } from '@/services/dictionaries/systemDictionary';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { useViewportWidth } from '@/hooks/useViewportWidth';
 import { useDeviceControlStore } from '@/store/deviceStore';
 import { useFoliateEvents } from '../../hooks/useFoliateEvents';
 import { useRendererInputListeners } from '../../hooks/useRendererInputListeners';
@@ -194,7 +196,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
 
   const popupPadding = useResponsiveSize(10);
   const trianglePadding = popupPadding * 2 + 6;
-  const maxWidth = window.innerWidth - 2 * popupPadding;
+  const viewportWidth = useViewportWidth();
+  const maxWidth = viewportWidth - 2 * popupPadding;
   const maxHeight = window.innerHeight - 2 * popupPadding;
   const dictPopupWidth = Math.min(480, maxWidth);
   // Tall enough to fit a header + 2-3 expanded cards comfortably. The popup
@@ -1144,7 +1147,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     if (!cfi) return;
     const noteId = config.booknotes?.find((note) => note.cfi === cfi && !note.deletedAt)?.id;
     const url = buildAnnotationAppUrl({
-      bookHash: bookKey.split('-')[0]!,
+      bookHash: getBookHashFromKey(bookKey),
       noteId: noteId ?? uniqueId(),
       cfi,
     });
@@ -1193,7 +1196,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
         annotation.style &&
         !annotation.deletedAt,
     );
-    const views = getViewsById(bookKey.split('-')[0]!);
+    const views = getViewsById(getBookHashFromKey(bookKey));
     // Only a brand-new highlight is a placeholder the cancel flow may remove;
     // restyling/toggling an existing one must never tear down the user's record.
     let created: BookNote | null = null;
@@ -1257,7 +1260,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     if (updatedConfig) {
       saveConfig(envConfig, bookKey, updatedConfig, settings);
     }
-    const views = getViewsById(bookKey.split('-')[0]!);
+    const views = getViewsById(getBookHashFromKey(bookKey));
     views.forEach((view) => view?.addAnnotation(annotation));
   };
 
@@ -1287,7 +1290,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       saveConfig(envConfig, bookKey, updatedConfig, settings);
     }
 
-    const views = getViewsById(bookKey.split('-')[0]!);
+    const views = getViewsById(getBookHashFromKey(bookKey));
     if (nextGlobal) {
       const updated = annotations[idx]!;
       views.forEach((v) => {
@@ -1540,7 +1543,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       // they appear immediately. We only re-draw the notes that actually
       // changed in this round, otherwise duplicate addAnnotation calls
       // can confuse the overlay layer.
-      const views = getViewsById(bookKey.split('-')[0]!);
+      const views = getViewsById(getBookHashFromKey(bookKey));
       for (const note of applied) {
         try {
           views.forEach((v) => v?.addAnnotation(note));
@@ -1651,7 +1654,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
         saveConfig(envConfig, bookKey, updatedConfig, settings);
       }
 
-      const views = getViewsById(bookKey.split('-')[0]!);
+      const views = getViewsById(getBookHashFromKey(bookKey));
       for (const note of applied) {
         try {
           views.forEach((v) => v?.addAnnotation(note));
@@ -1795,7 +1798,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     if (!latestConfig) return;
     const { booknotes: storedNotes = [] } = latestConfig;
     const now = Date.now();
-    const views = getViewsById(bookKey.split('-')[0]!);
+    const views = getViewsById(getBookHashFromKey(bookKey));
     let cleared = 0;
     storedNotes.forEach((note) => {
       if (note.type === 'annotation' && !note.deletedAt) {
@@ -1902,10 +1905,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     <div ref={containerRef} role='toolbar' tabIndex={-1}>
       {showDictionaryPopup &&
         (() => {
-          // Below `sm` (or short landscape) we present the dictionary as a
-          // bottom sheet — the anchored popup gets cramped at this size.
-          // Matches the `isMobile` heuristic used by `Dialog`.
-          const useSheet = window.innerWidth < 640 || window.innerHeight < 640;
+          const useSheet = viewportWidth < 640;
           const onManage = () => {
             // Dismiss so the user returns to the reader cleanly when they
             // close settings; the dictionaries sub-page in SettingsDialog

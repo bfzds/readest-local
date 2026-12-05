@@ -25,6 +25,29 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 pub struct NativeBridge<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> NativeBridge<R> {
+    #[cfg(target_os = "android")]
+    pub fn lan_power_access(&self, request: bool) -> crate::Result<bool> {
+        #[derive(serde::Deserialize)]
+        struct Status {
+            allowed: bool,
+        }
+        let status: Status = self.0.run_mobile_plugin(
+            "lan_power_access",
+            std::collections::BTreeMap::from([("request", request)]),
+        )?;
+        Ok(status.allowed)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_lan_host_active(&self, active: bool) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin(
+                "set_lan_host_active",
+                std::collections::BTreeMap::from([("active", active)]),
+            )
+            .map_err(Into::into)
+    }
+
     pub fn auth_with_safari(&self, payload: AuthRequest) -> crate::Result<AuthResponse> {
         self.0
             .run_mobile_plugin("auth_with_safari", payload)

@@ -33,13 +33,13 @@ const ZoomControls: React.FC<ZoomControlsProps> = ({
 }) => {
   const _ = useTranslation();
   const { systemUIVisible, statusBarHeight } = useThemeStore();
+  const topInset = systemUIVisible ? Math.max(gridInsets.top, statusBarHeight) : gridInsets.top;
   return (
     <div
-      className='absolute right-4 top-2 z-10 grid grid-cols-1 gap-4 text-white'
+      className='absolute right-4 top-2 z-10 grid h-fit grid-cols-1 gap-4 overflow-y-auto overscroll-contain text-white'
       style={{
-        marginTop: systemUIVisible
-          ? `${Math.max(gridInsets.top, statusBarHeight)}px`
-          : `${gridInsets.top}px`,
+        marginTop: topInset,
+        maxHeight: `calc(100% - ${16 + topInset + gridInsets.bottom}px)`,
       }}
     >
       <button

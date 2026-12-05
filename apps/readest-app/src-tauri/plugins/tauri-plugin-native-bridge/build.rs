@@ -1,4 +1,6 @@
 const COMMANDS: &[&str] = &[
+    "set_lan_host_active",
+    "lan_power_access",
     "auth_with_safari",
     "auth_with_custom_tab",
     "copy_uri_to_path",

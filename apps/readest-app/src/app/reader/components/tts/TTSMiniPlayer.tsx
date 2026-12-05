@@ -20,6 +20,7 @@ import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { useTranslation } from '@/hooks/useTranslation';
 import { formatCompactTime, formatPlaybackTime } from '@/utils/time';
 import { TTSPlaybackInfo, usePlaybackInfo } from './usePlaybackInfo';
@@ -122,7 +123,8 @@ const TTSMiniPlayer = ({
   const viewSettings = getViewSettings(bookKey);
   const safeAreaMargin = appService?.hasSafeAreaInset ? gridInsets.bottom * 0.33 : 0;
   const forceMobileLayout = false;
-  const usesMobileBar = forceMobileLayout || window.innerWidth < 640 || window.innerHeight < 640;
+  const narrowViewport = useNarrowViewport();
+  const usesMobileBar = forceMobileLayout || narrowViewport;
   // The desktop hover toolbar was removed, so only the mobile/narrow layout
   // still has a bottom bar the card must stack above.
   const barVisible = usesMobileBar && hoveredBookKey === bookKey;

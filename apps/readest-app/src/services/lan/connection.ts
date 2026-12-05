@@ -1,5 +1,5 @@
 // Signaling is exchanged directly by the user. No discovery, STUN or relay service.
-export const PROTOCOL = 'readest-lan/2';
+export const PROTOCOL = 'readest-lan/3';
 export const INVITATION_TTL = 300_000;
 export const CHUNK = 8192;
 const MAX_MESSAGE_LENGTH = 16_000;
@@ -50,6 +50,7 @@ export function decodeBytes(text: string): Uint8Array<ArrayBuffer> {
 
 interface Ticket {
   name: string;
+  deviceId: string;
   description: RTCSessionDescriptionInit;
   expires: number;
   invitation: string;
@@ -73,12 +74,15 @@ export function readTicket(text: string, type: 'offer' | 'answer'): Ticket {
     !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(ticket.invitation) ||
     typeof ticket.name !== 'string' ||
     ticket.name.length > 64 ||
-    !ticket.name.trim()
+    !ticket.name.trim() ||
+    typeof ticket.deviceId !== 'string' ||
+    !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(ticket.deviceId)
   ) {
     throw new Error('Invalid or expired invitation');
   }
   return {
     name: ticket.name.trim(),
+    deviceId: ticket.deviceId,
     description: { type, sdp: lanSdp(ticket.description.sdp) },
     expires: ticket.expires,
     invitation: ticket.invitation,
@@ -88,7 +92,7 @@ export function readTicket(text: string, type: 'offer' | 'answer'): Ticket {
 export async function makeTicket(
   pc: RTCPeerConnection,
   description: RTCSessionDescriptionInit,
-  ticket: Pick<Ticket, 'name' | 'invitation' | 'expires'>,
+  ticket: Pick<Ticket, 'name' | 'deviceId' | 'invitation' | 'expires'>,
 ) {
   const name = ticket.name.trim().slice(0, 64);
   if (!name) throw new Error('Device name required');

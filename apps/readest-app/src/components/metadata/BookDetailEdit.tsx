@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MdEdit, MdDelete, MdLock, MdLockOpen } from 'react-icons/md';
 
 import { Book } from '@/types/book';
@@ -55,6 +55,13 @@ const BookDetailEdit: React.FC<BookDetailEditProps> = ({
   const isCoverLocked = lockedFields['coverImageUrl'] || false;
   const coverImageUrl = metadata.coverImageUrl || null;
   const [newCoverImageUrl, setNewCoverImageUrl] = useState<string | null>(coverImageUrl);
+  const coverRequest = useRef(0);
+  useEffect(
+    () => () => {
+      ++coverRequest.current;
+    },
+    [],
+  );
 
   const titleAuthorFields = [
     {
@@ -158,12 +165,17 @@ const BookDetailEdit: React.FC<BookDetailEditProps> = ({
   ];
 
   const handleSelectLocalImage = async () => {
+    const request = ++coverRequest.current;
     selectFiles({ type: 'covers', multiple: false }).then(async (result) => {
-      if (result.error || result.files.length === 0) return;
+      if (request !== coverRequest.current || result.error || result.files.length === 0) return;
       const selectedFile = result.files[0]!;
       if (selectedFile.path && appService) {
         const filePath = selectedFile.path;
         const imageUrl = await appService.getCachedImageUrl(filePath);
+        if (request !== coverRequest.current) {
+          URL.revokeObjectURL(imageUrl);
+          return;
+        }
         onFieldChange('coverImageFile', filePath);
         onFieldChange('coverImageUrl', imageUrl);
         setNewCoverImageUrl(imageUrl);

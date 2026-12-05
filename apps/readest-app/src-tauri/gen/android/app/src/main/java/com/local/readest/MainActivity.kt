@@ -2,12 +2,15 @@ package com.local.readest
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import com.readest.native_bridge.KeyDownInterceptor
+import com.readest.native_bridge.LanLibraryService
 import com.readest.native_bridge.NativeBridgePlugin
+import com.readest.native_bridge.SelectionMenuSuppressor
 
 class MainActivity : TauriActivity(), KeyDownInterceptor {
     private var wv: WebView? = null
@@ -45,6 +48,29 @@ class MainActivity : TauriActivity(), KeyDownInterceptor {
         wv = webView
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (LanLibraryService.hosting) wv?.onResume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val view = wv ?: return
+        if (LanLibraryService.hosting) view.post {
+            if (LanLibraryService.hosting && !isFinishing && !isDestroyed) {
+                view.dispatchWindowVisibilityChanged(android.view.View.VISIBLE)
+            }
+        }
+    }
+
+    override fun onWindowStartingActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+        val view = wv
+        if (view != null && view.hasFocus() && !view.onCheckIsTextEditor()) {
+            SelectionMenuSuppressor.onWindowStartingActionMode(view, callback, type)?.let { return it }
+        }
+        return super.onWindowStartingActionMode(callback, type)
+    }
+
     override fun interceptVolumeKeys(enabled: Boolean) {
         interceptVolumeKeysEnabled = enabled
     }
@@ -71,6 +97,12 @@ class MainActivity : TauriActivity(), KeyDownInterceptor {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         NativeBridgePlugin.deliverActivityResult(requestCode, resultCode, data)
+    }
+
+    @Deprecated("Required for legacy storage permissions")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        NativeBridgePlugin.getInstance()?.finishStoragePermissionRequest(requestCode)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

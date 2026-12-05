@@ -46,7 +46,7 @@ import {
   listDocumentTree,
   selectDirectory as pickNativeDirectory,
 } from '@/utils/bridge';
-import { md5 } from '@/utils/md5';
+import { v4 as uuid } from 'uuid';
 import { copyFiles } from '@/utils/files';
 import { detectViewTransitionGroup, detectViewTransitionsAPI } from '@/utils/viewTransition';
 
@@ -322,10 +322,21 @@ export const nativeFileSystem: FileSystem = {
       // Android basename queries DISPLAY_NAME; it is already text, not an encoded URI.
       const providerName = name || (await basename(path));
       const displayName = OS_TYPE === 'ios' ? safeDecodePath(providerName) : providerName;
-      const dst = await join(await this.getPrefix('Cache'), `document-${md5(path)}`);
-      const res = await copyURIToPath({ uri: path, dst });
-      if (!res.success) throw new Error(res.error || 'Failed to open file');
-      return await new NativeFile(dst, displayName || fname).open();
+      const dst = await join(
+        await this.getPrefix('Cache'),
+        `document-${uuid().replaceAll('-', '')}`,
+      );
+      const file = new NativeFile(dst, displayName || fname, null, '', () => remove(dst));
+      try {
+        const res = await copyURIToPath({ uri: path, dst });
+        if (!res.success) throw new Error(res.error || 'Failed to open file');
+        return await file.open();
+      } catch (error) {
+        await file
+          .close()
+          .catch((cleanupError) => console.warn('Cannot clean up document copy', cleanupError));
+        throw error;
+      }
     } else if (isFileURI(path)) {
       return await new NativeFile(fp, fname, baseDir ? baseDir : null).open();
     } else if (OS_TYPE === 'android') {

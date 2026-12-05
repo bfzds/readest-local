@@ -7,6 +7,28 @@ use crate::NativeBridgeExt;
 use crate::Result;
 
 #[command]
+pub(crate) async fn lan_power_access<R: Runtime>(app: AppHandle<R>, request: bool) -> Result<bool> {
+    #[cfg(target_os = "android")]
+    return app.native_bridge().lan_power_access(request);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, request);
+        Ok(true)
+    }
+}
+
+#[command]
+pub(crate) async fn set_lan_host_active<R: Runtime>(app: AppHandle<R>, active: bool) -> Result<()> {
+    #[cfg(target_os = "android")]
+    return app.native_bridge().set_lan_host_active(active);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, active);
+        Ok(())
+    }
+}
+
+#[command]
 pub(crate) async fn auth_with_safari<R: Runtime>(
     app: AppHandle<R>,
     payload: AuthRequest,

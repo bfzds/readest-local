@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { create } from 'zustand';
 
 import {
@@ -25,6 +26,9 @@ import { BookData, useBookDataStore } from './bookDataStore';
 import { useLibraryStore } from './libraryStore';
 import { clearBookProgress, getBookProgress, setBookProgress } from './readerProgressStore';
 import { uniqueId } from '@/utils/misc';
+import { loadLanBookContent } from '@/services/lan/reader';
+import { syncLanReadingPosition } from '@/services/lan/readerPosition';
+import { isPositionNavigationReason, nextReadingPosition } from '@/services/lan/position';
 
 // 翻页热路径 setProgress 的耗时采样周期（每 1s 一次）。每页翻页会多次调用
 // setProgress（rAF 合帧），逐次埋点会刷爆日志；采样到日志量小且能验证 B4
@@ -92,6 +96,7 @@ interface ReaderStore {
     timeinfo: TimeInfo,
     range: Range,
     fraction: number,
+    positionReason?: string,
   ) => void;
   getProgress: (key: string) => BookProgress | null;
   setView: (key: string, view: FoliateView) => void;
@@ -138,7 +143,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
   getViewsById: (id: string) => {
     const { viewStates } = get();
     return Object.values(viewStates)
-      .filter((state) => state.key && state.key.startsWith(id))
+      .filter((state) => state.key && getBookHashFromKey(state.key) === id)
       .map((state) => state.view!);
   },
 
@@ -217,7 +222,14 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
       // 正是本次崩溃漏掉的一层）。
       if (!isUsableBookDoc(bookDoc) || !file || reload) {
         console.log('Loading book', key);
-        const content = (await appService.loadBookContent(book)) as BookContent;
+        const localBook = book.lanSource?.localBookHash
+          ? getBookByHash(book.lanSource.localBookHash)
+          : undefined;
+        const content = (
+          book.lanSource
+            ? await loadLanBookContent(appService, book, localBook)
+            : await appService.loadBookContent(book)
+        ) as BookContent;
         file = content.file;
         let nativeFilePath: string | null = null;
         try {
@@ -234,7 +246,17 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
         throw new Error('Failed to load book document');
       }
       perfMark('initViewState', 'parse', t0);
-      const config = await appService.loadBookConfig(book, settings);
+      let config = await appService.loadBookConfig(book, settings);
+      if (book.lanSource) {
+        const synced = await syncLanReadingPosition(book, config);
+        if (synced !== config) {
+          config = synced;
+          await appService.saveBookConfig(book, config, settings);
+        }
+        book.readingPositionUpdatedAt = config.readingPositionUpdatedAt;
+        book.readingPositionDeviceId = config.readingPositionDeviceId;
+        book.readingPositionTieBreaker = config.readingPositionTieBreaker;
+      }
       perfMark('initViewState', 'config', t0);
       // Import annotations from third-party readers on first open
       if (bookDoc.metadata.identifier) {
@@ -390,7 +412,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
   getViewSettings: (key: string) => get().viewStates[key]?.viewSettings || null,
   setViewSettings: (key: string, viewSettings: ViewSettings) => {
     if (!key) return;
-    const id = key.split('-')[0]!;
+    const id = getBookHashFromKey(key);
     const bookData = useBookDataStore.getState().booksData[id];
     const viewState = get().viewStates[key];
     if (!viewState || !bookData) return;
@@ -435,11 +457,12 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     timeinfo: TimeInfo,
     range: Range,
     fraction: number,
+    positionReason?: string,
   ) => {
     const sampleStart = performance.now();
     const sampled = sampleStart - lastProgressPerfAt >= PROGRESS_PERF_SAMPLE_MS;
     if (sampled) lastProgressPerfAt = sampleStart;
-    const id = key.split('-')[0]!;
+    const id = getBookHashFromKey(key);
     const bookData = useBookDataStore.getState().booksData[id];
     const viewState = get().viewStates[key];
     if (!viewState || !bookData) return;
@@ -452,6 +475,16 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     // Lightweight library update — O(1) lookup, no array copy, no refreshGroups
     const { getBookByHash, updateBookProgress } = useLibraryStore.getState();
     const existingBook = getBookByHash(id);
+    const existingConfig = useBookDataStore.getState().booksData[id]?.config;
+    const trackPosition =
+      viewState.isPrimary &&
+      !!existingConfig &&
+      existingConfig.location !== location &&
+      isPositionNavigationReason(positionReason);
+    const positionUpdate =
+      trackPosition && existingBook && existingConfig
+        ? nextReadingPosition(existingBook, existingConfig, location, progress)
+        : undefined;
     if (existingBook) {
       let newReadingStatus = existingBook.readingStatus;
       if (existingBook.readingStatus === 'unread') {
@@ -460,7 +493,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
       if (progressPercentage >= 100 && existingBook.readingStatus !== 'finished') {
         newReadingStatus = 'finished';
       }
-      updateBookProgress(id, progress, newReadingStatus);
+      updateBookProgress(id, progress, newReadingStatus, positionUpdate?.readingPositionUpdatedAt);
     }
 
     // Only the primary view persists progress into the shared bookData
@@ -485,6 +518,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
                   ...current.config,
                   progress,
                   location,
+                  ...positionUpdate,
                 } as BookConfig,
               },
             },
@@ -616,7 +650,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     }),
 
   recreateViewer: (envConfig: EnvConfigType, key: string) => {
-    const id = key.split('-')[0]!;
+    const id = getBookHashFromKey(key);
     // `initViewState` already mints a fresh `viewerKey` when the reload lands,
     // which is what remounts <FoliateViewer>. Minting a second one here
     // remounted it twice: the abandoned first mount kept running its async

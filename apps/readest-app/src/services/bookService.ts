@@ -30,7 +30,7 @@ import {
 } from '@/utils/book';
 import type { BookNav } from '@/services/nav';
 import { filterVirtualTocItems } from '@/services/virtualToc/apply';
-import { partialMD5, md5 } from '@/utils/md5';
+import { md5, partialMD5 } from '@/utils/md5';
 import { perfMark } from '@/utils/perf';
 import { getCoverThumbnailUrl } from '@/utils/coverThumbnail';
 import { getBaseFilename, getFilename } from '@/utils/path';
@@ -39,7 +39,7 @@ import { hasMediaOverlays } from '@/services/tts/mediaOverlay';
 import { tryNativeParseEpub } from '@/utils/tauriEpubBridge';
 import { tryNativeParseMobi } from '@/utils/tauriMobiBridge';
 import { DEFAULT_BOOK_SEARCH_CONFIG, DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS } from './constants';
-import { isContentURI, isValidURL, makeSafeFilename } from '@/utils/misc';
+import { getOSPlatform, isContentURI, isValidURL, makeSafeFilename } from '@/utils/misc';
 import { deserializeConfig, serializeConfig, serializeRawConfig } from '@/utils/serializer';
 import { ClosableFile } from '@/utils/file';
 import { convertTxtToEpubWithFallback } from '@/utils/txt-worker';
@@ -290,15 +290,15 @@ export async function getCoverImageBlobUrl(ctx: CoverContext, book: Book): Promi
 }
 
 export async function getCachedImageUrl(ctx: CoverContext, pathOrUrl: string): Promise<string> {
-  const cachedKey = `img_${md5(pathOrUrl)}`;
-  const cachePrefix = await ctx.fs.getPrefix('Cache');
-  const cachedPath = `${cachePrefix}/${cachedKey}`;
-  if (await ctx.fs.exists(cachedPath, 'None')) {
-    return await ctx.fs.getImageURL(cachedPath);
-  } else {
-    const file = await ctx.fs.openFile(pathOrUrl, 'None');
-    await ctx.fs.writeFile(cachedKey, 'Cache', await file.arrayBuffer());
-    return await ctx.fs.getImageURL(cachedPath);
+  return URL.createObjectURL(new Blob([await readCoverBytes(ctx, pathOrUrl)]));
+}
+
+async function readCoverBytes(ctx: CoverContext, path: string) {
+  const file = await ctx.fs.openFile(path, 'None');
+  try {
+    return await file.arrayBuffer();
+  } finally {
+    await (file as Partial<ClosableFile>).close?.();
   }
 }
 
@@ -324,11 +324,7 @@ function imageToArrayBuffer(
         .then(resolve)
         .catch(reject);
     } else if (ctx.appPlatform === 'tauri' && imageFile) {
-      ctx.fs
-        .openFile(imageFile, 'None')
-        .then((file) => file.arrayBuffer())
-        .then(resolve)
-        .catch(reject);
+      readCoverBytes(ctx, imageFile).then(resolve).catch(reject);
     } else {
       reject(new Error('Unsupported platform or missing image data'));
     }
@@ -449,6 +445,7 @@ export async function importBook(
 
   let loadedBook: BookDoc | undefined;
   let fileobj: File | undefined;
+  let originalTxtHandle: File | undefined;
   let pixivMeta: PixivNovelMetadata | null = null;
   // 仅 TXT 导入：原始 TXT 的 partialMD5，写入 book.sourceHash 供重导短路。
   let txtSourceHash: string | undefined;
@@ -493,6 +490,7 @@ export async function importBook(
         }
         if (isTxt && fileobj) {
           const originalTxtFile = fileobj;
+          originalTxtHandle = originalTxtFile;
           // TXT 先查重后转换：原始 TXT 的 partialMD5 只读文件首尾少数块，
           // 代价可忽略；而转换管线（章节正则、段落兜底、EPUB 打包）对大
           // 文件动辄数秒，且此前它在查重之前执行——同一 TXT 重复拖入每
@@ -540,8 +538,13 @@ export async function importBook(
           // 规则一条标题都没匹配上、章节由段落兜底切出时通知调用方（书库
           // 据此弹「目录识别失败」引导）。回调先记下原始 TXT，导入结果返回
           // 后由调用方决定是否引导——这里只负责汇报，不改变导入结果。
-          if (usedFallback) {
-            options.onTxtChapterFallback?.(originalTxtFile);
+          if (usedFallback && options.onTxtChapterFallback) {
+            const fallback = (originalTxtFile as Partial<ClosableFile>).close
+              ? new File([await originalTxtFile.arrayBuffer()], originalTxtFile.name, {
+                  type: originalTxtFile.type,
+                })
+              : originalTxtFile;
+            options.onTxtChapterFallback(fallback);
           }
         }
       }
@@ -875,8 +878,8 @@ export async function importBook(
         } catch {
           // The native-parser path skips reading the file into webview memory;
           // only materialize it here if the direct copy actually failed.
-          const fallback = fileobj ?? (await fs.openFile(file, 'None'));
-          await fs.writeFile(bookFilename, 'Books', await fallback.arrayBuffer());
+          fileobj ??= await fs.openFile(file, 'None');
+          await fs.writeFile(bookFilename, 'Books', await fileobj.arrayBuffer());
         }
       } else {
         // A File object (web) or a URL-backed source; fileobj is the file.
@@ -1040,11 +1043,12 @@ export async function importBook(
     } catch (error) {
       console.warn('Error destroying book document:', error);
     }
-    const f = fileobj as ClosableFile | undefined;
-    if (f?.close) {
+    for (const file of new Set([originalTxtHandle, fileobj])) {
       try {
-        await f.close();
-      } catch {}
+        await (file as Partial<ClosableFile> | undefined)?.close?.();
+      } catch (error) {
+        console.warn('Cannot close imported file', error);
+      }
     }
   }
 }
@@ -1112,6 +1116,28 @@ export async function resolveNativeBookFilePath(
   }
 }
 
+type ReaderFilename = 'config.json' | 'nav.json';
+
+function readerFile(book: Book, name: ReaderFilename): { path: string; base: BaseDir } {
+  if (book.lanSource || book.hash.startsWith('lan:')) {
+    return { path: `lan-reader/${md5(book.hash)}/${name}`, base: 'Data' };
+  }
+  const path = name === 'config.json' ? getConfigFilename(book) : getBookNavFilename(book);
+  return { path, base: 'Books' };
+}
+
+async function readReaderFile(fs: FileSystem, book: Book, name: ReaderFilename) {
+  const { path, base } = readerFile(book, name);
+  if (await fs.exists(path, base)) return (await fs.readFile(path, base, 'text')) as string;
+  // Android allowed the original colon-delimited folder name. Only probe a single safe segment.
+  if (base === 'Data' && getOSPlatform() === 'android' && /^lan:[\w-]+:[\w-]+$/.test(book.hash)) {
+    const legacy = `${book.hash}/${name}`;
+    if (await fs.exists(legacy, 'Books'))
+      return (await fs.readFile(legacy, 'Books', 'text')) as string;
+  }
+  return null;
+}
+
 export async function loadBookConfig(
   fs: FileSystem,
   book: Book,
@@ -1122,10 +1148,7 @@ export async function loadBookConfig(
     ...(FIXED_LAYOUT_FORMATS.has(book.format) ? DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS : {}),
   };
   try {
-    let str = '{}';
-    if (await fs.exists(getConfigFilename(book), 'Books')) {
-      str = (await fs.readFile(getConfigFilename(book), 'Books', 'text')) as string;
-    }
+    const str = (await readReaderFile(fs, book, 'config.json')) ?? '{}';
     return deserializeConfig(str, globalViewSettings, DEFAULT_BOOK_SEARCH_CONFIG);
   } catch {
     return deserializeConfig('{}', globalViewSettings, DEFAULT_BOOK_SEARCH_CONFIG);
@@ -1148,14 +1171,14 @@ export async function saveBookConfig(
   } else {
     serializedConfig = serializeRawConfig(config);
   }
-  await fs.writeFile(getConfigFilename(book), 'Books', serializedConfig);
+  const { path, base } = readerFile(book, 'config.json');
+  await fs.writeFile(path, base, serializedConfig);
 }
 
 export async function loadBookNav(fs: FileSystem, book: Book): Promise<BookNav | null> {
   try {
-    const path = getBookNavFilename(book);
-    if (!(await fs.exists(path, 'Books'))) return null;
-    const str = (await fs.readFile(path, 'Books', 'text')) as string;
+    const str = await readReaderFile(fs, book, 'nav.json');
+    if (str === null) return null;
     const parsed = JSON.parse(str) as BookNav;
     if (!parsed || typeof parsed.version !== 'number') return null;
     return parsed;
@@ -1170,7 +1193,8 @@ export async function saveBookNav(fs: FileSystem, book: Book, nav: BookNav): Pro
   // id 判据随之失效，之后每次打开都会残留叠加。过滤内建于写盘，不依赖调用方
   // 先剥的顺序；入参 nav 不被改动。
   const toc = filterVirtualTocItems(nav.toc ?? []);
-  await fs.writeFile(getBookNavFilename(book), 'Books', JSON.stringify({ ...nav, toc }));
+  const { path, base } = readerFile(book, 'nav.json');
+  await fs.writeFile(path, base, JSON.stringify({ ...nav, toc }));
 }
 
 export async function deleteBook(

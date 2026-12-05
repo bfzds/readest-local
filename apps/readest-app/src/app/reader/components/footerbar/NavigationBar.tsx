@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import React from 'react';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 import { RxSlider as SliderIcon } from 'react-icons/rx';
 import { RiFontFamily as FontIcon } from 'react-icons/ri';
 import { PiSun as ColorIcon } from 'react-icons/pi';
@@ -25,7 +26,8 @@ export const NavigationBar: React.FC<NavigationBarProps> = ({
   forceMobileLayout,
   onSetActionTab,
 }) => {
-  const isMobile = forceMobileLayout || window.innerWidth < 640 || window.innerHeight < 640;
+  const narrowViewport = useNarrowViewport();
+  const isMobile = forceMobileLayout || narrowViewport;
   const _ = useTranslation();
   const { getViewState } = useReaderStore();
 

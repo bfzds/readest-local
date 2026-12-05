@@ -23,6 +23,18 @@ const Host: React.FC<Handlers> = ({ onConfirm, onCancel, withButton }) => {
 };
 
 describe('useKeyDownActions', () => {
+  it('only closes the top layer when two overlays are open', () => {
+    const lower = vi.fn();
+    const upper = vi.fn();
+    render(<Host onCancel={lower} />);
+    const overlay = render(<Host onCancel={upper} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(upper).toHaveBeenCalledTimes(1);
+    expect(lower).not.toHaveBeenCalled();
+    overlay.unmount();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(lower).toHaveBeenCalledTimes(1);
+  });
   it('responds to Enter/Escape on window while mounted', () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();

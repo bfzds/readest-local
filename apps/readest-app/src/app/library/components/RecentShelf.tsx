@@ -100,7 +100,7 @@ const RecentSlide: React.FC<RecentSlideProps> = ({
           title, progress and badges render identically. */}
       <div
         className={clsx(
-          'visible-focus-inset-2 group flex h-full cursor-pointer select-none flex-col',
+          'visible-focus-inset-2 group flex h-full cursor-pointer select-none flex-col active:opacity-65',
           'sm:hover:bg-base-300/50 px-0 py-2 sm:rounded-md sm:px-4 sm:py-4',
           pressing ? 'not-eink:scale-95' : 'scale-100',
         )}

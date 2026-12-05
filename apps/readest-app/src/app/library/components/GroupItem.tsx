@@ -10,6 +10,7 @@ import BookCover from '@/components/BookCover';
 import { useSettingsStore } from '@/store/settingsStore';
 
 interface GroupItemProps {
+  renderCover?: (book: BooksGroup['books'][number]) => React.ReactNode;
   mode: LibraryViewModeType;
   group: BooksGroup;
   isSelectMode: boolean;
@@ -24,6 +25,7 @@ const GroupItem: React.FC<GroupItemProps> = ({
   isSelectMode,
   groupSelected,
   newBookCount = 0,
+  renderCover,
 }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -172,12 +174,16 @@ const GroupItem: React.FC<GroupItemProps> = ({
                   mode === 'list' && 'flex-shrink-0',
                 )}
               >
-                <BookCover
-                  book={book}
-                  isPreview
-                  showSpine={settings.librarySkeuomorphicCovers}
-                  imageClassName='rounded-[2px]'
-                />
+                {renderCover ? (
+                  renderCover(book)
+                ) : (
+                  <BookCover
+                    book={book}
+                    isPreview
+                    showSpine={settings.librarySkeuomorphicCovers}
+                    imageClassName='rounded-[2px]'
+                  />
+                )}
               </div>
             ))}
           </div>

@@ -76,16 +76,20 @@ const ColorInput: React.FC<ColorInputProps> = ({
       <button
         type='button'
         onClick={() => setIsOpen(!isOpen)}
-        className='border-base-300 focus-visible:ring-base-content/20 focus-visible:ring-offset-base-100 h-7 w-7 rounded-full border-2 shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1'
-        style={{ backgroundColor: value }}
+        className='touch-control grid size-7 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-base-content/20'
         aria-label={label || 'Choose color'}
         title={label || 'Choose color'}
-      />
+      >
+        <span
+          className='border-base-300 size-7 rounded-full border-2 shadow-sm'
+          style={{ backgroundColor: value }}
+        />
+      </button>
       {showPickerIcon && (
         <button
           type='button'
           onClick={() => setIsOpen(!isOpen)}
-          className='text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-base-content/15 inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2'
+          className='touch-control text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-base-content/15 inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2'
           aria-label={label || 'Choose color'}
           title={label || 'Choose color'}
         >

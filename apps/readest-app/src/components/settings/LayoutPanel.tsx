@@ -270,9 +270,6 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
   useEffect(() => {
     if (maxColumnCount === viewSettings.maxColumnCount) return;
     saveViewSettings(envConfig, bookKey, 'maxColumnCount', maxColumnCount, false, false);
-    const newViewSettings = getViewSettings(bookKey)!;
-    view?.renderer.setAttribute('max-column-count', maxColumnCount);
-    view?.renderer.setAttribute('max-inline-size', `${getMaxInlineSize(newViewSettings)}px`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maxColumnCount]);
 
@@ -434,7 +431,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
   const displayedColumnWidth =
     isVertical || viewSettings.maxInlineSizeManual || typeof window === 'undefined'
       ? maxInlineSize
-      : getMaxInlineSize(viewSettings);
+      : getMaxInlineSize(viewSettings, view?.getBoundingClientRect());
 
   return (
     <div className='my-4 w-full space-y-6'>

@@ -49,6 +49,8 @@ permissions = [
   "allow-clear-secure-item",
   "allow-refresh-eink-screen",
   "allow-update-reading-widget",
+  "allow-set-lan-host-active",
+  "allow-lan-power-access",
   "allow-capture-webview-region",
   "allow-set-selection-suppressed",
   "allow-read-share-clip-html",

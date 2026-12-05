@@ -4,11 +4,12 @@ import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { useBookDataStore } from '@/store/bookDataStore';
-import { uniqueId } from '@/utils/misc';
+import { getBookHashFromKey, makeBookKey } from '@/utils/bookKey';
 import { navigateToReader } from '@/utils/nav';
 import { eventDispatcher } from '@/utils/event';
 import { consumePendingTTSAutoplay } from '@/utils/ttsAutoplay';
 import { useTranslation } from '@/hooks/useTranslation';
+import { beginOpening, finishOpening, readOpeningTime, useBookOpening } from '@/store/bookOpening';
 
 // NF5: 等 view 就绪的订阅超时兜底——view 初始化悬挂（不 error 不 inited）时
 // 若无超时，订阅永不解除，每次深链打开累积一个僵尸订阅。
@@ -26,7 +27,7 @@ const useBooksManager = () => {
 
   useEffect(() => {
     if (shouldUpdateSearchParams) {
-      const ids = bookKeys.map((key) => key.split('-')[0]!);
+      const ids = bookKeys.map(getBookHashFromKey);
       if (ids.length > 0) {
         navigateToReader(router, ids, searchParams?.toString() || '', { scroll: false });
       }
@@ -135,7 +136,8 @@ const useBooksManager = () => {
     while (history.length > MAX_HISTORY) {
       const evicted = history.shift()!;
       navIndexRef.current--;
-      const currentHash = useReaderStore.getState().bookKeys[0]?.split('-')[0];
+      const currentKey = useReaderStore.getState().bookKeys[0];
+      const currentHash = currentKey && getBookHashFromKey(currentKey);
       // 当前正在看的书绝不淘汰其解析数据（它仍在使用）；只有被挤掉的最老历史书需要释放。
       if (evicted !== currentHash) {
         useBookDataStore.getState().clearBookData(evicted);
@@ -152,10 +154,15 @@ const useBooksManager = () => {
     cfi?: string,
     updateUrl = true,
     record = true,
+    openingAt?: string,
   ): Promise<void> | void => {
     if (record) recordOpen(bookHash);
-    const existing = bookKeys.find((key) => key.startsWith(bookHash));
-    if (existing) {
+    const existing = bookKeys.find((key) => getBookHashFromKey(key) === bookHash);
+    const existingState = existing && useReaderStore.getState().viewStates[existing];
+    if (existing && existingState && !existingState.error) {
+      if (!existingState.inited && useBookOpening.getState().opening?.bookKey !== existing) {
+        beginOpening(bookHash, readOpeningTime(openingAt), existing);
+      }
       setSideBarBookKey(existing);
       if (cfi) goToCfiWhenReady(existing, cfi);
       // Cold-restore autoplay: the deep link can land after this book is
@@ -165,7 +172,7 @@ const useBooksManager = () => {
       if (consumePendingTTSAutoplay(bookHash)) startTTSWhenReady(existing);
       return;
     }
-    const newKey = `${bookHash}-${uniqueId()}`;
+    const newKey = makeBookKey(bookHash);
     // B2：复用 reader 窗口只保留当前打开的 view。换书生成新 key 时必须同步
     // 释放旧 key 的 viewState 及其 FoliateView——view.close() 销毁 renderer 并
     // 移除整章 DOM，否则旧 key 永不回收，长会话内存单调增长（700-970MB 高位
@@ -176,7 +183,13 @@ const useBooksManager = () => {
       useReaderStore.getState().getView(k)?.close?.();
       useReaderStore.getState().clearViewState(k);
     }
-    const opening = initViewState(envConfig, bookHash, newKey, true).catch(handleOpenError);
+    beginOpening(bookHash, readOpeningTime(openingAt), newKey);
+    const opening = initViewState(envConfig, bookHash, newKey, true).catch((error) => {
+      const attempt = useBookOpening.getState().opening;
+      if (attempt?.bookKey !== newKey) return;
+      finishOpening(attempt);
+      handleOpenError(error);
+    });
     setBookKeys([newKey]);
     setSideBarBookKey(newKey);
     if (updateUrl) setShouldUpdateSearchParams(true);
@@ -189,8 +202,12 @@ const useBooksManager = () => {
   openBookRef.current = openBookInReader;
   useEffect(() => {
     const handle = (event: CustomEvent) => {
-      const { bookHash, cfi } = event.detail as { bookHash: string; cfi?: string };
-      openBookRef.current(bookHash, cfi);
+      const { bookHash, cfi, openingAt } = event.detail as {
+        bookHash: string;
+        cfi?: string;
+        openingAt?: string;
+      };
+      openBookRef.current(bookHash, cfi, true, true, openingAt);
     };
     eventDispatcher.on('open-book-in-reader', handle);
     return () => eventDispatcher.off('open-book-in-reader', handle);
@@ -270,7 +287,7 @@ const useBooksManager = () => {
   // Seed the read-history with the initially opened book.
   useEffect(() => {
     if (navHistoryRef.current.length === 0) {
-      const initialHash = bookKeys[0]?.split('-')[0];
+      const initialHash = bookKeys[0] && getBookHashFromKey(bookKeys[0]);
       if (initialHash) {
         navHistoryRef.current = [initialHash];
         navIndexRef.current = 0;
@@ -283,7 +300,7 @@ const useBooksManager = () => {
   // open set (covers both the in-place open and cold-navigate paths).
   useEffect(() => {
     for (const key of bookKeys) {
-      if (consumePendingTTSAutoplay(key.split('-')[0]!)) {
+      if (consumePendingTTSAutoplay(getBookHashFromKey(key))) {
         startTTSWhenReady(key);
       }
     }

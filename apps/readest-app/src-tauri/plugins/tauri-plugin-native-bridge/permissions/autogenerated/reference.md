@@ -52,6 +52,8 @@ Default permissions for the plugin
 - `allow-clear-secure-item`
 - `allow-refresh-eink-screen`
 - `allow-update-reading-widget`
+- `allow-set-lan-host-active`
+- `allow-lan-power-access`
 - `allow-capture-webview-region`
 - `allow-set-selection-suppressed`
 - `allow-read-share-clip-html`
@@ -902,6 +904,32 @@ Denies the is_sync_keychain_available command without any pre-configured scope.
 <tr>
 <td>
 
+`native-bridge:allow-lan-power-access`
+
+</td>
+<td>
+
+Enables the lan_power_access command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:deny-lan-power-access`
+
+</td>
+<td>
+
+Denies the lan_power_access command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `native-bridge:allow-list-document-tree`
 
 </td>
@@ -1233,6 +1261,32 @@ Enables the select_directory command without any pre-configured scope.
 <td>
 
 Denies the select_directory command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:allow-set-lan-host-active`
+
+</td>
+<td>
+
+Enables the set_lan_host_active command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:deny-set-lan-host-active`
+
+</td>
+<td>
+
+Denies the set_lan_host_active command without any pre-configured scope.
 
 </td>
 </tr>

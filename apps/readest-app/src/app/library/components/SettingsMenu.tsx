@@ -197,7 +197,7 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
       <MenuItem label={_('Settings')} Icon={PiGear} onClick={openSettingsDialog} />
       {isTauriAppPlatform() && (
         <MenuItem
-          label={_('LAN Library')}
+          label={_('Add Device')}
           onClick={() => {
             setIsDropdownOpen?.(false);
             window.dispatchEvent(new Event('open-lan-library'));

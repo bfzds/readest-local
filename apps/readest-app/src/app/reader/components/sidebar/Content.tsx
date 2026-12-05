@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import React, { useEffect, useState } from 'react';
+import { useNarrowViewport } from '@/hooks/useViewportWidth';
 
 import { BookDoc } from '@/libs/document';
 import { containsVirtualTocItem, isTocDegraded } from '@/services/virtualToc/apply';
@@ -29,7 +30,7 @@ const SidebarContent: React.FC<{
   const [activeTab, setActiveTab] = useState(config?.viewSettings?.sideBarTab || 'toc');
   const [fade, setFade] = useState(false);
   const [tocDialogOpen, setTocDialogOpen] = useState(false);
-  const isMobile = window.innerWidth < 640 || window.innerHeight < 640;
+  const isMobile = useNarrowViewport();
 
   const tocEmpty = !bookDoc.toc || bookDoc.toc.length === 0;
   // 虚拟目录是 EPUB 专属（正文按 section 扫描），与 readerStore 的 nav 门禁同口径。

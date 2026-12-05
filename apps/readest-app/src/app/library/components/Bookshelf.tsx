@@ -14,6 +14,8 @@ import {
   type GridComponents,
   type GridListProps,
   type ListProps,
+  type VirtuosoHandle,
+  type VirtuosoGridHandle,
 } from 'react-virtuoso';
 import { Book, BooksGroup, type LibrarySearchConfig, ReadingStatus } from '@/types/book';
 import {
@@ -72,7 +74,7 @@ import { MIMETYPES, EXTS } from '@/libs/document';
 import { makeSafeFilename } from '@/utils/misc';
 
 import { useSpatialNavigation } from '../hooks/useSpatialNavigation';
-import { restoreShelfScroll } from '../utils/shelfScroll';
+import { restoreShelfScroll, saveShelfScroll } from '../utils/shelfScroll';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
 import Spinner from '@/components/Spinner';
 import ModalPortal from '@/components/ModalPortal';
@@ -142,11 +144,7 @@ const BookshelfFooter = ({ context }: { context?: BookshelfListContext }) => (
   <div style={{ height: context?.footerHeight ?? DEFAULT_FOOTER_HEIGHT }} />
 );
 
-const BOOKSHELF_GRID_CLASSES =
-  'bookshelf-items transform-wrapper grid gap-x-4 px-4 sm:gap-x-0 sm:px-2 ' +
-  'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-12';
-
-const BOOKSHELF_LIST_CLASSES = 'bookshelf-items transform-wrapper flex flex-col';
+import { BOOKSHELF_GRID_CLASSES, BOOKSHELF_LIST_CLASSES } from './shelfLayout';
 
 const BookshelfGridList: GridComponents<BookshelfListContext>['List'] = React.forwardRef<
   HTMLDivElement,
@@ -650,10 +648,10 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     );
   };
 
-  const groupSelectedBooks = () => {
+  const groupSelectedBooks = useCallback(() => {
     setShowSelectModeActions(false);
     setShowGroupingModal(true);
-  };
+  }, []);
 
   const showStatusSelection = () => {
     setShowSelectModeActions(false);
@@ -853,13 +851,28 @@ const Bookshelf: React.FC<BookshelfProps> = ({
 
   // Expose the Virtuoso scroller to the parent for pull-to-refresh & scroll save.
   const stopScrollRestore = useRef<(() => void) | undefined>(undefined);
+  const gridHandle = useRef<VirtuosoGridHandle>(null);
+  const listHandle = useRef<VirtuosoHandle>(null);
+  const itemsForScroll = useRef(sortedBookshelfItems);
+  itemsForScroll.current = sortedBookshelfItems;
   const handleScrollerRef = useCallback(
     (el: HTMLElement | Window | null) => {
       stopScrollRestore.current?.();
       const div = el instanceof HTMLElement ? el : null;
       setScroller(div);
       onScrollerRef(div as HTMLDivElement | null);
-      stopScrollRestore.current = div ? restoreShelfScroll(groupId, div) : undefined;
+      stopScrollRestore.current = div
+        ? restoreShelfScroll(
+            groupId,
+            div,
+            (index) =>
+              (gridHandle.current ?? listHandle.current)?.scrollToIndex({ index, align: 'start' }),
+            (id) =>
+              itemsForScroll.current.findIndex(
+                (item) => ('hash' in item ? item.hash : item.id) === id,
+              ),
+          )
+        : undefined;
     },
     [onScrollerRef, groupId],
   );
@@ -878,7 +891,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // with per-item taps. `openBook` is
   // memoized inside the hook, keeping `openRecentBook` -> `recentShelfHeader`
   // -> `listContext` identities stable (no full-grid re-render churn).
-  const { openBook } = useOpenBook();
+  const saveBeforeOpen = useCallback(() => saveShelfScroll(groupId, scroller), [groupId, scroller]);
+  const { openBook } = useOpenBook(saveBeforeOpen);
   const openRecentBook = useCallback((book: Book) => openBook(book), [openBook]);
   const openSearchResult = useCallback(
     (book: Book, cfi: string) => openBook(book, cfi, { highlightSearchResult: true }),
@@ -958,7 +972,10 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     ],
   );
 
-  const commitDeleteGroup = (g: BooksGroup) => void deleteGroupByName(g.name, 'all');
+  const deleteGroupRef = useRef<(name: string, scope: 'empty' | 'all') => Promise<void>>(undefined);
+  const commitDeleteGroup = useCallback((g: BooksGroup) => {
+    void deleteGroupRef.current?.(g.name, 'all');
+  }, []);
 
   // --- Dev-only: capture/restore the current shelf layout (button cluster in
   // the bottom-right corner). Compiled out of production builds. ---
@@ -1056,53 +1073,64 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // 同步持久空组记录，并在当前视图正停留在被改名的分组里时跟着跳到新路径。
   // 定义在 renderBookshelfItem 之前——后者是 useCallback，deps 数组在渲染期
   // 求值，引用后置声明会触发 TDZ。
-  const handleGroupRename = async (oldName: string, newName: string) => {
-    const trimmed = newName.trim();
-    if (!trimmed || trimmed === oldName) return;
-    // 重名保护：目标路径下已有别的分组时会静默合并两组——中止并提示。
-    // 分组名可能来自书（组映射）、手动建的空组（持久名 / libraryCustomGroups），
-    // 三处都要查。
-    const store = useLibraryStore.getState();
-    const collision = findGroupRenameCollision(
-      [
-        ...store.getGroups().map((g) => g.name),
-        ...(store.persistentGroupNames ?? []),
-        ...(useSettingsStore.getState().settings.libraryCustomGroups ?? []),
-      ],
-      oldName,
-      trimmed,
-    );
-    if (collision) {
-      eventDispatcher.dispatch('toast', {
-        type: 'warning',
-        message: _('A group with this name already exists'),
-      });
-      return;
-    }
-    const { updated, changed } = renameGroupInLibrary(libraryBooks, oldName, trimmed);
-    const persistentChanged = syncPersistentGroupRename(oldName, trimmed);
-    if (changed) {
-      useLibraryStore.getState().setLibrary(updated);
-      try {
-        await appService?.saveLibraryBooks(updated);
-      } catch (error) {
-        console.error('Failed to save library after group rename:', error);
+  const handleGroupRename = useCallback(
+    async (oldName: string, newName: string) => {
+      const trimmed = newName.trim();
+      if (!trimmed || trimmed === oldName) return;
+      // 重名保护：目标路径下已有别的分组时会静默合并两组——中止并提示。
+      // 分组名可能来自书（组映射）、手动建的空组（持久名 / libraryCustomGroups），
+      // 三处都要查。
+      const store = useLibraryStore.getState();
+      const collision = findGroupRenameCollision(
+        [
+          ...store.getGroups().map((g) => g.name),
+          ...(store.persistentGroupNames ?? []),
+          ...(useSettingsStore.getState().settings.libraryCustomGroups ?? []),
+        ],
+        oldName,
+        trimmed,
+      );
+      if (collision) {
         eventDispatcher.dispatch('toast', {
-          message: _('Failed to save group changes'),
-          type: 'error',
+          type: 'warning',
+          message: _('A group with this name already exists'),
         });
+        return;
       }
-    } else if (!persistentChanged) {
-      return;
-    }
-    // URL 上的 group 参数持有旧 id：视图正停留在被改名的分组（或其子分组）
-    // 时跳到对应的新路径，否则书架会因解析不到组名而变空。
-    if (manualGroupName === oldName || manualGroupName?.startsWith(oldName + '/')) {
-      const nextPath =
-        manualGroupName === oldName ? trimmed : trimmed + manualGroupName.slice(oldName.length);
-      handleLibraryNavigation(getGroupId(nextPath) ?? '');
-    }
-  };
+      const { updated, changed } = renameGroupInLibrary(libraryBooks, oldName, trimmed);
+      const persistentChanged = syncPersistentGroupRename(oldName, trimmed);
+      if (changed) {
+        useLibraryStore.getState().setLibrary(updated);
+        try {
+          await appService?.saveLibraryBooks(updated);
+        } catch (error) {
+          console.error('Failed to save library after group rename:', error);
+          eventDispatcher.dispatch('toast', {
+            message: _('Failed to save group changes'),
+            type: 'error',
+          });
+        }
+      } else if (!persistentChanged) {
+        return;
+      }
+      // URL 上的 group 参数持有旧 id：视图正停留在被改名的分组（或其子分组）
+      // 时跳到对应的新路径，否则书架会因解析不到组名而变空。
+      if (manualGroupName === oldName || manualGroupName?.startsWith(oldName + '/')) {
+        const nextPath =
+          manualGroupName === oldName ? trimmed : trimmed + manualGroupName.slice(oldName.length);
+        handleLibraryNavigation(getGroupId(nextPath) ?? '');
+      }
+    },
+    [
+      libraryBooks,
+      syncPersistentGroupRename,
+      appService,
+      _,
+      manualGroupName,
+      handleLibraryNavigation,
+      getGroupId,
+    ],
+  );
 
   const renderBookshelfItem = useCallback(
     (index: number) => {
@@ -1139,6 +1167,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       return (
         <BookshelfItem
           item={item}
+          openBook={openBook}
           mode={viewMode as LibraryViewModeType}
           coverFit={coverFit as LibraryCoverFitType}
           isSelectMode={isSelectMode}
@@ -1163,6 +1192,9 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     [
       sortedBookshelfItems,
       selectedBookSet,
+      openBook,
+      groupSelectedBooks,
+      handleBookPurge,
       isGridMode,
       viewMode,
       coverFit,
@@ -1283,6 +1315,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     }
   };
 
+  deleteGroupRef.current = deleteGroupByName;
+
   // Move an empty (book-less) group by relabeling its persistent paths; after a
   // book-backed group move, also relabels any leftover persisted names so stale
   // empty-group records don't resurrect old paths on the next restart. Returns
@@ -1379,9 +1413,14 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     let touchId: number | null = null;
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressClick = false;
+    let heldSelectionId: string | undefined;
+    let movedAfterHold = false;
     const resetTouch = () => {
       clearTimeout(holdTimer);
       touchId = null;
+      heldSelectionId = undefined;
+      movedAfterHold = false;
+      window.removeEventListener('touchmove', onTouchMove, true);
     };
     const sourceAt = (target: EventTarget | null) => {
       if (!(target instanceof Element) || isSelectModeRef.current) return null;
@@ -1701,6 +1740,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     // Escape 取消进行中的拖拽：放下前允许反悔，不做任何排序/归组改动。
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && (dragActiveRef.current || touchId !== null)) {
+        suppressClick = false;
         resetTouch();
         dragPointerId = null;
         endShelfDrag();
@@ -1715,6 +1755,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     // then follow the original touch even if Android cancels its pointer stream.
     const cancelTouch = () => {
       if (touchId === null) return;
+      suppressClick = false;
       resetTouch();
       endShelfDrag();
     };
@@ -1725,11 +1766,14 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       const first = e.touches[0];
       if (!source || !first) return;
       touchId = first.identifier;
+      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
       const point = { x: first.clientX, y: first.clientY };
       dragStartPosRef.current = point;
       dragSourceRef.current = source;
       holdTimer = setTimeout(() => {
         suppressClick = true;
+        heldSelectionId = (e.target as Element).closest<HTMLElement>('[data-selection-id]')
+          ?.dataset['selectionId'];
         setBlankContextMenu(null);
         beginDrag();
         pendingDragPosRef.current = point;
@@ -1749,6 +1793,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       }
       if (!e.cancelable) return cancelTouch();
       e.preventDefault();
+      if (start && Math.hypot(point.x - start.x, point.y - start.y) > DRAG_THRESHOLD)
+        movedAfterHold = true;
       pendingDragPosRef.current = point;
       scheduleDragFrame();
     };
@@ -1756,8 +1802,20 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       if (touchId === null) return;
       const finger = Array.from(e.changedTouches).find((t) => t.identifier === touchId);
       if (!finger) return;
+      const start = dragStartPosRef.current;
+      const selectId =
+        start &&
+        Math.hypot(finger.clientX - start.x, finger.clientY - start.y) <= DRAG_THRESHOLD &&
+        !movedAfterHold &&
+        heldSelectionId;
       resetTouch();
       if (dragActiveRef.current && e.cancelable) e.preventDefault();
+      if (selectId) {
+        endShelfDrag();
+        handleSetSelectMode(true);
+        toggleSelection(selectId);
+        return;
+      }
       void dropAt(finger.clientX, finger.clientY);
     };
     const blockMenu = (e: MouseEvent) => {
@@ -1778,7 +1836,6 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
       window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', cancelTouch, true);
-      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
       window.addEventListener('contextmenu', blockMenu, true);
       window.addEventListener('click', blockClick, true);
     }
@@ -1816,6 +1873,8 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     settings,
     sortedBookshelfItems,
     syncPersistentGroupMove,
+    handleSetSelectMode,
+    toggleSelection,
     sortBy,
     updateUrlParams,
   ]);
@@ -1864,6 +1923,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         <div ref={osRootRef} data-overlayscrollbars-initialize='' className='min-h-0 flex-1'>
           {!contentSearch?.query.trim() && hasItems && isGridMode && (
             <VirtuosoGrid<unknown, BookshelfListContext>
+              ref={gridHandle}
               key={groupId}
               overscan={200}
               totalCount={gridTotalCount}
@@ -1876,6 +1936,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           )}
           {!contentSearch?.query.trim() && hasItems && !isGridMode && (
             <Virtuoso<unknown, BookshelfListContext>
+              ref={listHandle}
               key={groupId}
               overscan={200}
               totalCount={sortedBookshelfItems.length}
@@ -2034,10 +2095,25 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         >
           <DeleteConfirmAlert
             title={_('Confirm Deletion')}
-            message={_('Are you sure to delete {{count}} selected book(s)?', {
-              count: getBooksToDelete().length,
-            })}
-            showPurgeToggle
+            message={
+              getBooksToDelete().some((book) => book.lanSource)
+                ? _(
+                    "Some selected books come from {{devices}}. Deleting them also removes them from those devices, but does not delete the devices' other books.",
+                    {
+                      devices: [
+                        ...new Set(
+                          getBooksToDelete().flatMap((book) =>
+                            book.lanSource ? [book.lanSource.deviceName] : [],
+                          ),
+                        ),
+                      ].join(', '),
+                    },
+                  )
+                : _('Are you sure to delete {{count}} selected book(s)?', {
+                    count: getBooksToDelete().length,
+                  })
+            }
+            showPurgeToggle={!getBooksToDelete().some((book) => book.lanSource)}
             disableConfirm={
               getBooksToDelete().length === 0 && deleteRequest.emptyGroups.length === 0
             }

@@ -23,7 +23,14 @@ it('pairs two guests, reads an EPUB, imports to the host and protects a newer po
     await fetch(new URL('../fixtures/data/sample-alice.epub', import.meta.url))
   ).arrayBuffer();
   const file = new File([bytes], 'sample.epub');
-  let position = { updatedAt: 1, location: 'epubcfi(/6/2)', progress: [2, 10] } as BookConfig;
+  let position = {
+    updatedAt: 1,
+    location: 'epubcfi(/6/2)',
+    progress: [2, 10],
+    readingPositionUpdatedAt: 100,
+    readingPositionDeviceId: 'host',
+    readingPositionTieBreaker: 'host',
+  } as BookConfig;
   let stored = [book];
   const service = {
     loadBookContent: async () => ({ file }),
@@ -89,23 +96,29 @@ it('pairs two guests, reads an EPUB, imports to the host and protects a newer po
     expect(initial).toMatchObject({ location: 'epubcfi(/6/2)', fraction: 0.2 });
     const next = {
       id: 'test',
-      revision: initial.revision,
       location: 'epubcfi(/6/4)',
       page: 3,
       total: 10,
+      updatedAt: 200,
+      deviceId: 'reader-a',
+      tieBreaker: 'reader-a',
     };
+    // The host reader may remain open; a newer actual page turn must still win.
     useReaderStore.setState({ bookKeys: ['test-reader'] });
-    await expect(a.request('savePosition', next)).rejects.toThrow('host');
-    expect(await b.request('position', { id: 'test' })).toEqual(initial);
-    useReaderStore.setState({ bookKeys: [] });
-    await a.request('savePosition', next);
-    await expect(b.request('savePosition', { ...next, location: 'epubcfi(/6/6)' })).rejects.toThrow(
-      'changed',
-    );
+    await a.request('syncPosition', next);
     expect(await b.request('position', { id: 'test' })).toMatchObject({
       location: next.location,
-      fraction: 0.3,
+      updatedAt: 200,
     });
+
+    // An old request is idempotent: it receives the winner and cannot overwrite it.
+    const stale = await a.request<Position>('syncPosition', {
+      ...next,
+      location: 'epubcfi(/6/6)',
+      updatedAt: 150,
+    });
+    expect(stale.location).toBe(next.location);
+    useReaderStore.setState({ bookKeys: [] });
     expect(position.progress).toEqual([3, 10]);
 
     const env = { getAppService: async () => service } as Parameters<
@@ -126,6 +139,22 @@ it('pairs two guests, reads an EPUB, imports to the host and protects a newer po
         },
       },
     });
+    useBookDataStore.getState().setConfig('test-reader', {
+      location: 'epubcfi(/6/10)',
+      progress: [5, 10],
+      readingPositionUpdatedAt: 400,
+      readingPositionDeviceId: 'host',
+      readingPositionTieBreaker: 'host',
+    });
+    const protectedByOpenReader = await a.request<Position>('syncPosition', {
+      ...next,
+      location: 'epubcfi(/6/18)',
+      updatedAt: 350,
+    });
+    expect(protectedByOpenReader).toMatchObject({
+      location: 'epubcfi(/6/10)',
+      updatedAt: 400,
+    });
     await useBookDataStore.getState().saveConfig(
       env,
       'test-reader',
@@ -133,13 +162,24 @@ it('pairs two guests, reads an EPUB, imports to the host and protects a newer po
         ...reopened,
         location: 'epubcfi(/6/8)',
         progress: [4, 10],
+        readingPositionUpdatedAt: 500,
+        readingPositionDeviceId: 'host',
+        readingPositionTieBreaker: 'host',
       },
       settings,
     );
     expect(await b.request('position', { id: 'test' })).toMatchObject({
       location: 'epubcfi(/6/8)',
       fraction: 0.4,
+      updatedAt: 500,
     });
+
+    const olderChapterLoses = await a.request<Position>('syncPosition', {
+      ...next,
+      location: 'epubcfi(/6/6)',
+      updatedAt: 450,
+    });
+    expect(olderChapterLoses.location).toBe('epubcfi(/6/8)');
 
     await a.request('remove', { id: 'added', previous: 'Sample' });
     expect((await listBooks(b)).map((row) => row.id)).toEqual(['test']);

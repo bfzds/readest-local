@@ -1,3 +1,4 @@
+import { getBookHashFromKey } from '@/utils/bookKey';
 import { FoliateView } from '@/types/view';
 import { RsvpWord, RsvpState, RsvpPosition, RsvpStopPosition, RsvpStartChoice } from './types';
 import { containsCJK, isCJKPunctuation, splitTextIntoWords, getHyphenParts } from './utils';
@@ -87,7 +88,7 @@ export class RSVPController extends EventTarget {
     this.view = view;
     // Extract book ID (hash) from bookKey format: "{hash}-{sessionId}"
     // Use only the hash for persistent position storage across sessions
-    this.bookId = bookKey.split('-')[0] || bookKey;
+    this.bookId = getBookHashFromKey(bookKey);
     this.primaryLanguage = primaryLanguage;
     this.loadSettings();
   }
